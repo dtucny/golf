@@ -37,7 +37,8 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
-| [`demo/`](demo/) | Overlays for two open films, and scripts that build a burned-in versus GOLF comparison |
+| [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
+| [`demo/`](demo/) | Overlays for two open films and a drone clip, and scripts that build a burned-in versus GOLF comparison |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
 
 ## Reference tooling
@@ -71,6 +72,17 @@ It is not a conformance reference yet:
 The [demo](demo/) shows what this is for: the same clip delivered at 360p and 150 kbit/s, once with the graphics burned in and once with the overlay drawn by the player.
 
 The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema, player integrations, authoring bridges and muxing tools.
+
+## Telemetry from a drone
+
+[`tools/dji-srt2gol/`](tools/dji-srt2gol/) turns the `.SRT` flight data a DJI drone writes beside a clip into an overlay: altitude, speed, course, position and camera settings as live readouts, a map of the flight path, and a scale bar for the picture. It needs only Python.
+
+```sh
+tools/dji-srt2gol/dji-srt2gol.py DJI_0129.SRT -o flight.gol --title "Survey flight"
+golf render flight.gol --video DJI_0129.MP4 -o flight-with-telemetry.mp4
+```
+
+[`demo/narwhal.gol`](demo/narwhal.gol) is its output for a clip filmed over a fjord in Greenland.
 
 ## In the browser
 
