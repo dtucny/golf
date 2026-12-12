@@ -81,7 +81,6 @@ If the overlay runs ahead or behind on some setup, `golf-lead` adjusts it.
 - A frame that changes is drawn on one processor core while the video plays. Overlays that change every frame over a large area cost the most; `golf-max-pixels` bounds it.
 - Blend modes that need the video's pixels have nothing to blend with: the plugin sees only the overlay.
 - The overlay's pixels are handed to mpv as the document's colour space encodes them, and mpv composites them as it does its own on-screen display. Colour management of the overlay has not been checked.
-- The plugin reuses the `Player` type from `golf-wasm`. A crate of its own for player integrations is still to come.
 
 ## Licence
 
