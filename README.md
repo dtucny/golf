@@ -2,7 +2,7 @@
 
 GOLF is an open XML format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
 
-**Status: working draft v0.1.** Element names, attribute names and the namespace (`urn:x-golf:0.1`) are provisional and will change. There is a validator, but no renderer yet.
+**Status: working draft v0.1.** Element names, attribute names and the namespace (`urn:x-golf:0.1`) are provisional and will change. There is a validator, a reference renderer, and a player for the browser; see it running at [overlaid.graphics](https://overlaid.graphics).
 
 ## Read the spec
 
@@ -35,6 +35,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`examples/`](examples/) | Example `.gol` documents, with the fonts and images they use |
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
+| [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`demo/`](demo/) | Overlays for two open films, and scripts that build a burned-in versus GOLF comparison |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
@@ -70,6 +71,26 @@ It is not a conformance reference yet:
 The [demo](demo/) shows what this is for: the same clip delivered at 360p and 150 kbit/s, once with the graphics burned in and once with the overlay drawn by the player.
 
 The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema, player integrations, authoring bridges and muxing tools.
+
+## In the browser
+
+[`crates/golf-wasm/`](crates/golf-wasm/) builds the renderer as a WebAssembly module of about 2 MB (740 KB gzipped), with no generated glue. [`golf-player.js`](crates/golf-wasm/web/golf-player.js) is the other half: it draws a document on a canvas laid over a `<video>`, frame by frame, at the resolution of the screen.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build -p golf-wasm --target wasm32-unknown-unknown --profile wasm
+# target/wasm32-unknown-unknown/wasm/golf_wasm.wasm
+```
+
+```js
+import { GolfRenderer, GolfPlayer } from "./golf-player.js";
+const renderer = await GolfRenderer.load("golf_wasm.wasm");
+const player = new GolfPlayer(renderer, video, canvas);
+await player.open("overlay.gol", { lang: "fr" });
+await player.setLanguage("ja"); // the video carries on
+```
+
+The player fetches the fonts and images a document names, relative to the document. It is a first version: blend modes other than `normal` are drawn as `normal`, because they need the video's pixels, and a frame is drawn in full whenever the video presents one.
 
 ## Contributing
 

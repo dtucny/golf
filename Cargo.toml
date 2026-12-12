@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/golf-core", "crates/golf-render", "crates/golf-cli"]
+members = ["crates/golf-core", "crates/golf-render", "crates/golf-cli", "crates/golf-wasm"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,3 +15,11 @@ golf-render = { path = "crates/golf-render", version = "0.1.0" }
 roxmltree = "0.21"
 png = "0.18"
 clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }
+
+# For the WebAssembly module: smaller, and a panic just stops the module.
+[profile.wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

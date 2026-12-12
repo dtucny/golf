@@ -1,0 +1,16 @@
+[package]
+name = "golf-wasm"
+description = "The GOLF reference renderer as a WebAssembly module, for players in the browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+golf-core.workspace = true
+golf-render.workspace = true

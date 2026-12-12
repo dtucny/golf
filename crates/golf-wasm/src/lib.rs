@@ -1,0 +1,344 @@
+//! The GOLF reference renderer for the browser.
+//!
+//! [`Player`] holds one document and draws its frames as RGBA pixels. The
+//! `golf_*` functions export it from a WebAssembly module with a plain C
+//! interface, so the page needs no generated glue: `web/golf-player.js` is
+//! the JavaScript side.
+//!
+//! The module cannot fetch anything itself. Preparing a scene fails with
+//! [`Prepare::Missing`] and the path of a font or image the document names;
+//! the page fetches it, hands it over with [`Player::add_resource`] and
+//! tries again.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+
+use golf_core::{Document, Rational};
+use golf_render::{Depth, Scene, SceneOptions};
+
+/// Why a scene could not be prepared.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Prepare {
+    /// The document needs this resource, by the path written in it.
+    Missing(String),
+    /// Nothing the page can fix by fetching.
+    Failed(String),
+}
+
+/// One document, its resources, and the scene for the current size and
+/// language.
+#[derive(Default)]
+pub struct Player {
+    doc: Option<Document>,
+    resources: BTreeMap<String, Vec<u8>>,
+    scene: Option<Scene>,
+    /// The last frame: straight-alpha RGBA, eight bits a sample.
+    pixels: Vec<u8>,
+    /// The rectangle of the last frame that has anything in it:
+    /// `[x0, y0, x1, y1]`, all zero when the frame is empty.
+    dirty: [u32; 4],
+    /// Text for the page: an error message, a missing path, the languages.
+    text: String,
+}
+
+impl Player {
+    pub fn new() -> Player {
+        Player::default()
+    }
+
+    /// Reads a document. Errors `golf check` would report make this fail.
+    pub fn open(&mut self, source: &str) -> Result<(), String> {
+        self.scene = None;
+        self.doc = None;
+        let doc = golf_core::parse(source).map_err(|d| d.to_string())?;
+        let errors: Vec<String> = golf_core::check(&doc)
+            .iter()
+            .filter(|d| d.is_error())
+            .map(ToString::to_string)
+            .collect();
+        if !errors.is_empty() {
+            return Err(errors.join("\n"));
+        }
+        self.doc = Some(doc);
+        Ok(())
+    }
+
+    /// The document's default language, then every language with a string
+    /// table, without repeats.
+    pub fn languages(&self) -> Vec<String> {
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = Vec::new();
+        for lang in doc.lang().into_iter().chain(doc.languages()) {
+            if !out.iter().any(|l| l == lang) {
+                out.push(lang.to_string());
+            }
+        }
+        out
+    }
+
+    /// Hands over a font or image, under the path the document names it by.
+    pub fn add_resource(&mut self, path: &str, bytes: Vec<u8>) {
+        self.resources.insert(path.to_string(), bytes);
+    }
+
+    /// Prepares to draw at an output size, in a language (`None` or empty
+    /// for the document's own).
+    pub fn prepare(&mut self, width: u32, height: u32, lang: Option<&str>) -> Result<(), Prepare> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| Prepare::Failed("no document is open".into()))?;
+        let options = SceneOptions {
+            width,
+            height,
+            lang: lang.filter(|l| !l.is_empty()).map(str::to_string),
+        };
+        let missing = RefCell::new(None);
+        let load = |path: &str| match self.resources.get(path) {
+            Some(bytes) => Ok(bytes.clone()),
+            None => {
+                missing.borrow_mut().get_or_insert_with(|| path.to_string());
+                Err(io::Error::new(io::ErrorKind::NotFound, "not loaded yet"))
+            }
+        };
+        match Scene::new(doc, &options, &load) {
+            Ok(scene) => {
+                self.scene = Some(scene);
+                self.pixels.clear();
+                self.dirty = [0; 4];
+                Ok(())
+            }
+            Err(e) => Err(match missing.into_inner() {
+                Some(path) => Prepare::Missing(path),
+                None => Prepare::Failed(e.to_string()),
+            }),
+        }
+    }
+
+    /// Draws the frame at a presentation time of `num / den` seconds.
+    pub fn render(&mut self, num: i128, den: i128) -> Result<(), String> {
+        let scene = self.scene.as_ref().ok_or("no scene is prepared")?;
+        let pts = Rational::new(num, den).ok_or("the time is not a number")?;
+        let surface = scene.render(pts).map_err(|e| e.to_string())?;
+        self.dirty = match surface.dirty() {
+            Some(b) => [b.x0, b.y0, b.x1, b.y1],
+            None => [0; 4],
+        };
+        self.pixels = surface.to_rgba(scene.colour_space(), Depth::Eight);
+        Ok(())
+    }
+
+    /// The last frame drawn: `width * height * 4` bytes of straight-alpha
+    /// RGBA, or nothing before the first [`Player::render`].
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// The rectangle of the last frame that has anything in it, as
+    /// `[x0, y0, x1, y1]`; all zero when the frame is empty.
+    pub fn dirty(&self) -> [u32; 4] {
+        self.dirty
+    }
+}
+
+// The C interface. Text goes in as UTF-8 at a pointer with a length, in
+// memory from `golf_alloc`; text comes out through `golf_text`. Functions
+// that can fail return 1 for success and 0 for failure, with the reason in
+// the text.
+
+/// Allocates `len` bytes for the page to write into.
+#[no_mangle]
+pub extern "C" fn golf_alloc(len: usize) -> *mut u8 {
+    let mut buffer = Vec::<u8>::with_capacity(len.max(1));
+    let ptr = buffer.as_mut_ptr();
+    std::mem::forget(buffer);
+    ptr
+}
+
+/// Frees memory from [`golf_alloc`].
+///
+/// # Safety
+/// `ptr` must come from `golf_alloc(len)` and not have been freed.
+#[no_mangle]
+pub unsafe extern "C" fn golf_free(ptr: *mut u8, len: usize) {
+    drop(Vec::from_raw_parts(ptr, 0, len.max(1)));
+}
+
+#[no_mangle]
+pub extern "C" fn golf_player_new() -> *mut Player {
+    Box::into_raw(Box::new(Player::new()))
+}
+
+/// # Safety
+/// `player` must come from [`golf_player_new`] and not have been freed.
+#[no_mangle]
+pub unsafe extern "C" fn golf_player_free(player: *mut Player) {
+    drop(Box::from_raw(player));
+}
+
+unsafe fn text<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
+    if len == 0 {
+        return Ok("");
+    }
+    std::str::from_utf8(std::slice::from_raw_parts(ptr, len))
+        .map_err(|_| "text is not UTF-8".to_string())
+}
+
+/// Opens a document from its source text.
+///
+/// # Safety
+/// `player` must be live, and `ptr` must point at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn golf_open(player: *mut Player, ptr: *const u8, len: usize) -> i32 {
+    let player = &mut *player;
+    match text(ptr, len).and_then(|source| player.open(source)) {
+        Ok(()) => 1,
+        Err(message) => {
+            player.text = message;
+            0
+        }
+    }
+}
+
+/// Puts the document's languages in the text, one to a line, the default
+/// first.
+///
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_languages(player: *mut Player) {
+    let player = &mut *player;
+    player.text = player.languages().join("\n");
+}
+
+/// Hands over a resource. The module copies the bytes.
+///
+/// # Safety
+/// `player` must be live, and both pointers must point at as many readable
+/// bytes as their lengths say.
+#[no_mangle]
+pub unsafe extern "C" fn golf_add_resource(
+    player: *mut Player,
+    path: *const u8,
+    path_len: usize,
+    data: *const u8,
+    data_len: usize,
+) -> i32 {
+    let player = &mut *player;
+    match text(path, path_len) {
+        Ok(path) => {
+            let bytes = if data_len == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(data, data_len).to_vec()
+            };
+            player.add_resource(path, bytes);
+            1
+        }
+        Err(message) => {
+            player.text = message;
+            0
+        }
+    }
+}
+
+/// Prepares a scene. Returns 1 when ready, 2 when a resource is missing
+/// (its path is in the text), 0 on any other failure.
+///
+/// # Safety
+/// `player` must be live, and `lang` must point at `lang_len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn golf_prepare(
+    player: *mut Player,
+    width: u32,
+    height: u32,
+    lang: *const u8,
+    lang_len: usize,
+) -> i32 {
+    let player = &mut *player;
+    let result = match text(lang, lang_len) {
+        Ok(lang) => player.prepare(width, height, Some(lang)),
+        Err(message) => Err(Prepare::Failed(message)),
+    };
+    match result {
+        Ok(()) => 1,
+        Err(Prepare::Missing(path)) => {
+            player.text = path;
+            2
+        }
+        Err(Prepare::Failed(message)) => {
+            player.text = message;
+            0
+        }
+    }
+}
+
+/// Draws the frame at `num / den` seconds. The numerator is a float so that
+/// JavaScript can pass it without a BigInt; it must be a whole number.
+///
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_render(player: *mut Player, num: f64, den: u32) -> i32 {
+    let player = &mut *player;
+    let result = if num.is_finite() && num.fract() == 0.0 && num.abs() < 9.0e15 {
+        player.render(num as i128, den.into())
+    } else {
+        Err("the time is not a whole number of ticks".to_string())
+    };
+    match result {
+        Ok(()) => 1,
+        Err(message) => {
+            player.text = message;
+            0
+        }
+    }
+}
+
+/// Where the last frame's pixels are. Valid until the next call that
+/// renders or prepares.
+///
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_pixels(player: *const Player) -> *const u8 {
+    let player = &*player;
+    player.pixels.as_ptr()
+}
+
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_pixels_len(player: *const Player) -> usize {
+    let player = &*player;
+    player.pixels.len()
+}
+
+/// One edge of the last frame's dirty rectangle: 0 to 3 for x0, y0, x1, y1.
+///
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_dirty(player: *const Player, edge: u32) -> u32 {
+    let player = &*player;
+    player.dirty.get(edge as usize).copied().unwrap_or(0)
+}
+
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_text(player: *const Player) -> *const u8 {
+    let player = &*player;
+    player.text.as_ptr()
+}
+
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_text_len(player: *const Player) -> usize {
+    let player = &*player;
+    player.text.len()
+}
