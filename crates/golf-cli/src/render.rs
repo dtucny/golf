@@ -1,0 +1,518 @@
+//! `golf frame` and `golf render`: drawing an overlay to a still image, and
+//! compositing it onto a video through ffmpeg.
+
+use std::io::{BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command as Process, Stdio};
+
+use clap::{Arg, ArgMatches, Command};
+use golf_core::{Document, Rational, TimeValue};
+use golf_render::{Scene, SceneOptions, Surface};
+
+fn overlay_arg() -> Arg {
+    Arg::new("file")
+        .value_name("FILE")
+        .help("The .gol or .golx overlay document")
+        .required(true)
+        .value_parser(clap::value_parser!(PathBuf))
+}
+
+fn size_arg() -> Arg {
+    Arg::new("size")
+        .long("size")
+        .value_name("WxH")
+        .help("Output size in pixels, such as 1920x1080")
+}
+
+fn lang_arg() -> Arg {
+    Arg::new("lang")
+        .long("lang")
+        .value_name("TAG")
+        .help("Language of the string table to show, such as fil")
+}
+
+fn scaler_arg() -> Arg {
+    Arg::new("scaler")
+        .long("scaler")
+        .value_name("NAME")
+        .default_value("bicubic")
+        .help("How ffmpeg scales the video to the output size")
+}
+
+pub fn frame_command() -> Command {
+    Command::new("frame")
+        .about("Render one frame of an overlay to a PNG")
+        .long_about(
+            "Render one frame of an overlay to a PNG.\n\n\
+             Without --video the PNG is the overlay alone on a transparent background, \
+             at the canvas size unless --size is given. With --video, the frame of the \
+             video at that time is scaled to the output size and the overlay is \
+             composited over it.",
+        )
+        .arg(overlay_arg())
+        .arg(
+            Arg::new("time")
+                .short('t')
+                .long("time")
+                .value_name("TIME")
+                .required(true)
+                .help("Media time of the frame: 12.5s, 300f or 00:00:12:15"),
+        )
+        .arg(
+            Arg::new("output")
+                .short('o')
+                .long("output")
+                .value_name("PNG")
+                .required(true)
+                .value_parser(clap::value_parser!(PathBuf)),
+        )
+        .arg(size_arg())
+        .arg(lang_arg())
+        .arg(
+            Arg::new("video")
+                .long("video")
+                .value_name("VIDEO")
+                .help("Composite over this video's frame at the same time")
+                .value_parser(clap::value_parser!(PathBuf)),
+        )
+        .arg(scaler_arg())
+        .arg(
+            Arg::new("background")
+                .long("background")
+                .value_name("COLOUR")
+                .conflicts_with("video")
+                .help("Composite over a solid colour, such as #202020"),
+        )
+}
+
+pub fn render_command() -> Command {
+    Command::new("render")
+        .about("Composite an overlay onto a video")
+        .long_about(
+            "Composite an overlay onto a video, using ffmpeg to decode and encode.\n\n\
+             The video is decoded and scaled to the output size first, and the overlay is \
+             then rendered at that size and composited in linear light, so the graphics \
+             are as sharp as the output allows whatever the video's own resolution. \
+             Audio is copied from the input.",
+        )
+        .arg(overlay_arg())
+        .arg(
+            Arg::new("video")
+                .long("video")
+                .value_name("VIDEO")
+                .required(true)
+                .help("The video to composite onto")
+                .value_parser(clap::value_parser!(PathBuf)),
+        )
+        .arg(
+            Arg::new("output")
+                .short('o')
+                .long("output")
+                .value_name("VIDEO")
+                .required(true)
+                .value_parser(clap::value_parser!(PathBuf)),
+        )
+        .arg(size_arg().help("Output size in pixels; defaults to the video's size"))
+        .arg(lang_arg())
+        .arg(scaler_arg())
+        .arg(
+            Arg::new("codec")
+                .long("codec")
+                .value_name("NAME")
+                .default_value("libx264")
+                .help("ffmpeg video encoder"),
+        )
+        .arg(
+            Arg::new("crf")
+                .long("crf")
+                .value_name("N")
+                .default_value("18")
+                .conflicts_with("bitrate")
+                .help("Constant quality; lower is better"),
+        )
+        .arg(
+            Arg::new("bitrate")
+                .long("bitrate")
+                .value_name("RATE")
+                .help("Target video bitrate, such as 150k, instead of --crf"),
+        )
+        .arg(
+            Arg::new("preset")
+                .long("preset")
+                .value_name("NAME")
+                .default_value("medium")
+                .help("Encoder speed preset"),
+        )
+}
+
+/// A parsed overlay with the directory its resources are relative to.
+struct Overlay {
+    doc: Document,
+    base: PathBuf,
+}
+
+fn load_overlay(path: &Path) -> Result<Overlay, String> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|e| format!("{}: cannot read file: {e}", path.display()))?;
+    let doc = golf_core::parse(&source).map_err(|d| format!("{}:{d}", path.display()))?;
+    let errors: Vec<_> = golf_core::check(&doc)
+        .into_iter()
+        .filter(|d| d.is_error())
+        .collect();
+    if let Some(first) = errors.first() {
+        return Err(format!(
+            "{}:{first}\n{} is not valid; run `golf check` for the full list",
+            path.display(),
+            path.display()
+        ));
+    }
+    Ok(Overlay {
+        doc,
+        base: path.parent().unwrap_or(Path::new("")).to_path_buf(),
+    })
+}
+
+fn scene(overlay: &Overlay, width: u32, height: u32, args: &ArgMatches) -> Result<Scene, String> {
+    let options = SceneOptions {
+        width,
+        height,
+        lang: args.get_one::<String>("lang").cloned(),
+    };
+    let scene = Scene::new(&overlay.doc, &options, &|src| {
+        std::fs::read(overlay.base.join(src))
+    })
+    .map_err(|e| e.to_string())?;
+    for feature in scene.unsupported() {
+        eprintln!("golf: warning: not rendered yet: {feature}");
+    }
+    Ok(scene)
+}
+
+fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("`{text}` is not a size; expected WIDTHxHEIGHT, such as 1920x1080");
+    let (w, h) = text.split_once(['x', 'X']).ok_or_else(bad)?;
+    let w: u32 = w.trim().parse().map_err(|_| bad())?;
+    let h: u32 = h.trim().parse().map_err(|_| bad())?;
+    if w == 0 || h == 0 || w > 16384 || h > 16384 {
+        return Err(bad());
+    }
+    Ok((w, h))
+}
+
+/// What ffprobe reports about a video's first video stream.
+struct VideoInfo {
+    width: u32,
+    height: u32,
+    /// Frames per second, as a ratio.
+    rate: Rational,
+    frames: Option<u64>,
+}
+
+fn probe(video: &Path) -> Result<VideoInfo, String> {
+    let output = Process::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+        .arg("stream=width,height,r_frame_rate,nb_frames")
+        .args(["-of", "default=noprint_wrappers=1"])
+        .arg(video)
+        .output()
+        .map_err(|e| format!("cannot run ffprobe: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ffprobe could not read {}: {}",
+            video.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    let missing = |name: &str| format!("{}: ffprobe reported no {name}", video.display());
+    let width = field("width")
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| missing("width"))?;
+    let height = field("height")
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| missing("height"))?;
+    let rate = field("r_frame_rate")
+        .and_then(|v| {
+            let (n, d) = v.split_once('/').unwrap_or((v, "1"));
+            Rational::new(n.parse().ok()?, d.parse().ok()?)
+        })
+        .filter(|r| *r > Rational::ZERO)
+        .ok_or_else(|| missing("frame rate"))?;
+    Ok(VideoInfo {
+        width,
+        height,
+        rate,
+        frames: field("nb_frames").and_then(|v| v.parse().ok()),
+    })
+}
+
+fn scale_filter(width: u32, height: u32, args: &ArgMatches) -> String {
+    let scaler = args
+        .get_one::<String>("scaler")
+        .map_or("bicubic", String::as_str);
+    format!("scale={width}:{height}:flags={scaler},setsar=1")
+}
+
+fn wait(mut child: Child, what: &str) -> Result<(), String> {
+    let status = child.wait().map_err(|e| format!("{what}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{what} failed ({status})"))
+    }
+}
+
+fn write_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    colour: png::ColorType,
+    data: &[u8],
+) -> Result<(), String> {
+    let failed = |e: String| format!("{}: {e}", path.display());
+    let file = std::fs::File::create(path).map_err(|e| failed(e.to_string()))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
+    encoder.set_color(colour);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let mut writer = encoder.write_header().map_err(|e| failed(e.to_string()))?;
+    writer
+        .write_image_data(data)
+        .map_err(|e| failed(e.to_string()))
+}
+
+pub fn frame(args: &ArgMatches) -> Result<(), String> {
+    let path: &PathBuf = args.get_one("file").expect("required");
+    let output: &PathBuf = args.get_one("output").expect("required");
+    let overlay = load_overlay(path)?;
+
+    let time_text: &String = args.get_one("time").expect("required");
+    let rate = match overlay.doc.frame_rate() {
+        Some(Ok(rate)) => Some(rate),
+        _ => None,
+    };
+    let pts = TimeValue::parse(time_text)
+        .and_then(|t| t.resolve(rate))
+        .map_err(|e| format!("--time: {e}"))?;
+
+    let video: Option<&PathBuf> = args.get_one("video");
+    let requested = args
+        .get_one::<String>("size")
+        .map(|s| parse_size(s))
+        .transpose()?;
+    let (width, height) = match (requested, video) {
+        (Some(size), _) => size,
+        (None, Some(video)) => {
+            let info = probe(video)?;
+            (info.width, info.height)
+        }
+        (None, None) => {
+            let (w, h) = overlay
+                .doc
+                .canvas_size()
+                .ok_or("the document has no canvas size; give --size")?;
+            (w.round() as u32, h.round() as u32)
+        }
+    };
+
+    let scene = scene(&overlay, width, height, args)?;
+    let surface = scene.render(pts).map_err(|e| e.to_string())?;
+
+    if let Some(video) = video {
+        let mut frame = grab_frame(video, pts, width, height, args)?;
+        surface.composite_over_rgb8(&mut frame);
+        write_png(output, width, height, png::ColorType::Rgb, &frame)
+    } else if let Some(background) = args.get_one::<String>("background") {
+        let c = parse_colour(background)?;
+        let mut frame: Vec<u8> = c[..3]
+            .iter()
+            .copied()
+            .cycle()
+            .take(width as usize * height as usize * 3)
+            .collect();
+        surface.composite_over_rgb8(&mut frame);
+        write_png(output, width, height, png::ColorType::Rgb, &frame)
+    } else {
+        write_png(
+            output,
+            width,
+            height,
+            png::ColorType::Rgba,
+            &surface.to_rgba8(),
+        )
+    }
+}
+
+fn parse_colour(text: &str) -> Result<[u8; 4], String> {
+    let hex = text.trim().strip_prefix('#').unwrap_or(text.trim());
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    match hex.len() {
+        6 => Some([byte(0), byte(2), byte(4), Some(255)]),
+        8 => Some([byte(0), byte(2), byte(4), byte(6)]),
+        _ => None,
+    }
+    .and_then(|c| Some([c[0]?, c[1]?, c[2]?, c[3]?]))
+    .ok_or_else(|| format!("`{text}` is not a colour; expected #RRGGBB"))
+}
+
+/// Decodes the frame of `video` shown at `pts`, scaled to the output size,
+/// as 8-bit RGB.
+fn grab_frame(
+    video: &Path,
+    pts: Rational,
+    width: u32,
+    height: u32,
+    args: &ArgMatches,
+) -> Result<Vec<u8>, String> {
+    let output = Process::new("ffmpeg")
+        .args(["-v", "error", "-ss", &format!("{:.6}", pts.to_f64()), "-i"])
+        .arg(video)
+        .args(["-frames:v", "1", "-vf", &scale_filter(width, height, args)])
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
+    let expected = width as usize * height as usize * 3;
+    if !output.status.success() || output.stdout.len() != expected {
+        return Err(format!(
+            "ffmpeg could not decode a frame of {} at {:.3} s: {}",
+            video.display(),
+            pts.to_f64(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+pub fn render(args: &ArgMatches) -> Result<(), String> {
+    let path: &PathBuf = args.get_one("file").expect("required");
+    let video: &PathBuf = args.get_one("video").expect("required");
+    let output: &PathBuf = args.get_one("output").expect("required");
+    let overlay = load_overlay(path)?;
+    let info = probe(video)?;
+    let (width, height) = match args.get_one::<String>("size") {
+        Some(size) => parse_size(size)?,
+        None => (info.width, info.height),
+    };
+    if width % 2 != 0 || height % 2 != 0 {
+        return Err(format!(
+            "the output size {width}x{height} must be even for video encoding"
+        ));
+    }
+    let scene = scene(&overlay, width, height, args)?;
+    let rate = format!("{}/{}", info.rate.numer(), info.rate.denom());
+
+    let mut decoder = Process::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .args(["-map", "0:v:0", "-vf", &scale_filter(width, height, args)])
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
+
+    let mut encode = Process::new("ffmpeg");
+    encode
+        .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
+        .args([
+            "-s",
+            &format!("{width}x{height}"),
+            "-r",
+            &rate,
+            "-i",
+            "-",
+            "-i",
+        ])
+        .arg(video)
+        .args(["-map", "0:v", "-map", "1:a?", "-c:a", "copy"])
+        // Convert to video-range BT.709 Y'CbCr explicitly and say so in the
+        // file; ffmpeg would otherwise use BT.601 and leave it untagged.
+        .args([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        ])
+        .args([
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+        ])
+        .args(["-c:v", args.get_one::<String>("codec").expect("default")])
+        .args([
+            "-preset",
+            args.get_one::<String>("preset").expect("default"),
+        ]);
+    match args.get_one::<String>("bitrate") {
+        Some(bitrate) => encode.args(["-b:v", bitrate]),
+        None => encode.args(["-crf", args.get_one::<String>("crf").expect("default")]),
+    };
+    let mut encoder = encode
+        .arg(output)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
+
+    let mut frames_in = decoder.stdout.take().expect("piped");
+    let mut frames_out = BufWriter::new(encoder.stdin.take().expect("piped"));
+    let mut frame = vec![0u8; width as usize * height as usize * 3];
+    let frame_time = Rational::ONE
+        .checked_div(info.rate)
+        .expect("rate is positive");
+    let mut count: u64 = 0;
+    let result = loop {
+        match read_frame(&mut frames_in, &mut frame) {
+            Ok(true) => {}
+            Ok(false) => break Ok(()),
+            Err(e) => break Err(format!("reading decoded video: {e}")),
+        }
+        let pts = frame_time * Rational::new(count.into(), 1).expect("non-zero");
+        let surface: Surface = match scene.render(pts) {
+            Ok(surface) => surface,
+            Err(e) => break Err(e.to_string()),
+        };
+        surface.composite_over_rgb8(&mut frame);
+        if let Err(e) = frames_out.write_all(&frame) {
+            break Err(format!("writing to the encoder: {e}"));
+        }
+        count += 1;
+        if count % 30 == 0 {
+            match info.frames {
+                Some(total) => eprint!("\r{count}/{total} frames"),
+                None => eprint!("\r{count} frames"),
+            }
+        }
+    };
+    eprintln!("\r{count} frames rendered at {width}x{height}");
+    drop(frames_in);
+    let flushed = frames_out
+        .flush()
+        .map_err(|e| format!("writing to the encoder: {e}"));
+    drop(frames_out);
+    let decoded = wait(decoder, "ffmpeg (decoding)");
+    let encoded = wait(encoder, "ffmpeg (encoding)");
+    result?;
+    flushed?;
+    // A decoder cut short by an earlier failure is not the error to report.
+    encoded?;
+    decoded
+}
+
+/// Fills `frame` from the stream. Returns `false` at a clean end of stream.
+fn read_frame(input: &mut impl Read, frame: &mut [u8]) -> std::io::Result<bool> {
+    let mut filled = 0;
+    while filled < frame.len() {
+        match input.read(&mut frame[filled..])? {
+            0 if filled == 0 => return Ok(false),
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => filled += n,
+        }
+    }
+    Ok(true)
+}

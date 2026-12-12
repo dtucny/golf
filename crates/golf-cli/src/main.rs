@@ -6,6 +6,8 @@ use std::process::ExitCode;
 use clap::{Arg, ArgAction, Command};
 use golf_core::{Diagnostic, ResourceKind, Severity};
 
+mod render;
+
 fn cli() -> Command {
     Command::new("golf")
         .about("Tools for GOLF, the Graphics Overlaid Layer Format")
@@ -45,6 +47,8 @@ fn cli() -> Command {
                         .action(ArgAction::SetTrue),
                 ),
         )
+        .subcommand(render::frame_command())
+        .subcommand(render::render_command())
 }
 
 fn main() -> ExitCode {
@@ -58,7 +62,20 @@ fn main() -> ExitCode {
                 args.get_flag("quiet"),
             )
         }
+        Some(("frame", args)) => report(render::frame(args)),
+        Some(("render", args)) => report(render::render(args)),
         _ => unreachable!("clap requires a subcommand"),
+    }
+}
+
+/// Turns a command's result into an exit code, printing any failure.
+fn report(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("golf: {message}");
+            ExitCode::from(2)
+        }
     }
 }
 
