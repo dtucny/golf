@@ -60,7 +60,7 @@ makes one general title with a file property, so that a new overlay needs no new
 
 ## What has been checked
 
-In Resolve Studio 21 on Windows: the titles are listed, draw over the video, follow the playhead, change language from the inspector, and (with the file picker) draw a document chosen from disk.
+In Resolve Studio 21 on Windows: the titles are listed, draw over the video, follow the playhead, change language from the inspector, and (with the file picker) draw a document chosen from disk. A title made with `--video` came out the same length as its clip, 14:23, in a timeline at the clip's frame rate.
 
 In Chromium, with the methods called as a host calls them:
 
