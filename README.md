@@ -40,6 +40,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
 | [`plugins/vlc/`](plugins/vlc/) | A plugin for VLC 3 that plays a `.gol` file as a subtitle track |
 | [`plugins/ograf/`](plugins/ograf/) | A script that turns a `.gol` file into an OGraf graphic: a title for DaVinci Resolve |
+| [`plugins/resolve/`](plugins/resolve/) | A script for DaVinci Resolve that exports a timeline's subtitles and GOLF titles as GOLF |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
 | [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
@@ -151,6 +152,8 @@ Its [README](plugins/vlc/README.md) covers building it for Linux and Windows, in
 ```sh
 python3 plugins/ograf/golf2ograf.py overlay.gol -o Overlay/
 ```
+
+[`plugins/resolve/`](plugins/resolve/) goes the other way: a script in Resolve's Scripts menu that writes the timeline's subtitle tracks and GOLF titles as GOLF documents, timed to the edit.
 
 ## Contributing
 
