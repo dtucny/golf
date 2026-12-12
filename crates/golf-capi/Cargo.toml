@@ -1,0 +1,16 @@
+[package]
+name = "golf-capi"
+description = "A C interface to the GOLF reference renderer, for player plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "golf_capi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+golf-wasm = { path = "../golf-wasm" }

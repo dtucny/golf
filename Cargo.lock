@@ -145,6 +145,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "golf-capi"
+version = "0.1.0"
+dependencies = [
+ "golf-wasm",
+]
+
+[[package]]
 name = "golf-cli"
 version = "0.1.0"
 dependencies = [

@@ -37,6 +37,8 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-mpv/`](crates/golf-mpv/) | A plugin for the mpv player that draws a `.gol` file over the video it sits beside |
+| [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
+| [`plugins/vlc/`](plugins/vlc/) | A plugin for VLC 3 that plays a `.gol` file as a subtitle track |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
 | [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
@@ -130,6 +132,17 @@ mpv --script=$PWD/target/release/libgolf_mpv.so video.mp4      # looks for video
 
 Its [README](crates/golf-mpv/README.md) covers installing it, its keys and options, and how its timing was checked.
 
+## In VLC
+
+[`plugins/vlc/`](plugins/vlc/) is a plugin for [VLC](https://www.videolan.org/vlc/) 3. Add a `.gol` file as a subtitle file and it plays over the video, with a subtitle track for each language in the document.
+
+```sh
+make -C plugins/vlc                          # needs VLC's plugin headers
+vlc video.mp4 --sub-file=video.gol           # once the plugin is in VLC's plugins folder
+```
+
+Its [README](plugins/vlc/README.md) covers building it for Linux and Windows, installing it, and how its timing was checked. It is written in C on [`crates/golf-capi/`](crates/golf-capi/), a C interface to the renderer that other players' plugins can use too.
+
 ## Contributing
 
 The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those are the best place to start. Points already settled are under [decisions](spec/golf-0.1.md#decisions). See [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -137,5 +150,5 @@ The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those
 ## Licence
 
 - The specification and other documentation (`spec/`, `README.md`, `CONTRIBUTING.md`) are licensed under [CC BY 4.0](LICENSE-CC-BY-4.0).
-- Code and examples (`crates/`, `scripts/`, `examples/`) are licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
+- Code and examples (`crates/`, `plugins/`, `scripts/`, `examples/`) are licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
 - The Inter fonts in `examples/fonts/` are by The Inter Project Authors, unmodified from [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1), and licensed under the [SIL Open Font License 1.1](examples/fonts/LICENSE.txt).
