@@ -8,6 +8,7 @@
       <region id="lower-band" x="96" y="560" width="1728" height="180"/>
     </canvas>
     <font id="body" family="Inter" weight="400" src="../examples/fonts/Inter-Regular.woff2"/>
+    <font id="latin" family="Inter" weight="400" src="../examples/fonts/Inter-Regular.woff2"/>
     <font id="body-bold" family="Inter" weight="700" src="../examples/fonts/Inter-Bold.woff2"/>
     <style id="title" font="body-bold" size="104" fill="#FFFFFF"
            filter="shadow(0, 4, 14, #000000AA)"/>
@@ -17,7 +18,7 @@
     <style id="lt-role" font="body" size="30" fill="#D8DEE9"/>
     <style id="label" font="body-bold" size="26" fill="#FFFFFF"
            filter="shadow(0, 2, 6, #000000CC)"/>
-    <style id="credit-text" font="body" size="18" fill="#FFFFFFE6"
+    <style id="credit-text" font="latin" size="18" fill="#FFFFFFE6"
            filter="shadow(0, 1, 3, #000000CC)"/>
     <defs>
       <svg id="lt-bar" viewBox="0 0 760 124" width="760" height="124">
@@ -32,6 +33,8 @@
     <strings xml:lang="en">
       <s key="title">Tears of Steel</s>
       <s key="subtitle">A Blender open movie</s>
+      <s key="name.thom">Thom</s>
+      <s key="name.celia">Celia</s>
       <s key="lt.name">Thom and Celia</s>
       <s key="lt.role">The opening scene, filmed in Amsterdam</s>
       <s key="credit">Tears of Steel (CC) Blender Foundation · mango.blender.org · CC BY 3.0</s>
@@ -40,6 +43,53 @@
       <s key="subtitle">Una película abierta de Blender</s>
       <s key="lt.name">Thom y Celia</s>
       <s key="lt.role">La escena inicial, rodada en Ámsterdam</s>
+    </strings>
+    <!-- Chinese, Japanese and Arabic swap the two text fonts for subsets of
+         Noto Sans that have their characters; Arabic also moves the lower
+         third's text to the right-hand end of its bar. -->
+    <strings xml:lang="fr">
+      <s key="subtitle">Un film libre de Blender</s>
+      <s key="lt.name">Thom et Celia</s>
+      <s key="lt.role">La scène d'ouverture, tournée à Amsterdam</s>
+    </strings>
+    <strings xml:lang="de">
+      <s key="subtitle">Ein offener Film von Blender</s>
+      <s key="lt.name">Thom und Celia</s>
+      <s key="lt.role">Die Eröffnungsszene, gedreht in Amsterdam</s>
+    </strings>
+    <strings xml:lang="zh-Hans">
+      <set ref="body" attr="src" value="fonts/NotoSansSC-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansSC-Bold.subset.ttf"/>
+      <s key="title">钢铁之泪</s>
+      <s key="subtitle">Blender 开源电影</s>
+      <s key="lt.name">汤姆与西莉亚</s>
+      <s key="lt.role">开场一幕，摄于阿姆斯特丹</s>
+      <s key="name.thom">汤姆</s>
+      <s key="name.celia">西莉亚</s>
+    </strings>
+    <strings xml:lang="ja">
+      <set ref="body" attr="src" value="fonts/NotoSansJP-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansJP-Bold.subset.ttf"/>
+      <s key="title">ティアーズ・オブ・スティール</s>
+      <s key="subtitle">Blender のオープンムービー</s>
+      <s key="lt.name">トムとセリア</s>
+      <s key="lt.role">冒頭のシーン。アムステルダムで撮影</s>
+      <s key="name.thom">トム</s>
+      <s key="name.celia">セリア</s>
+    </strings>
+    <strings xml:lang="ar">
+      <set ref="body" attr="src" value="fonts/NotoSansArabic-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansArabic-Bold.subset.ttf"/>
+      <set ref="lt-name-text" attr="align" value="right"/>
+      <set ref="lt-name-text" attr="x" value="736"/>
+      <set ref="lt-role-text" attr="align" value="right"/>
+      <set ref="lt-role-text" attr="x" value="736"/>
+      <s key="title">دموع الفولاذ</s>
+      <s key="subtitle">فيلم مفتوح من Blender</s>
+      <s key="lt.name">توم وسيليا</s>
+      <s key="lt.role">المشهد الافتتاحي، صُوّر في أمستردام</s>
+      <s key="name.thom">توم</s>
+      <s key="name.celia">سيليا</s>
     </strings>
   </head>
   <body>
@@ -71,7 +121,7 @@
             <k t="3.5s" value="translate(595, 64)"/>
             <k t="4s" value="translate(590, 74)"/>
           </keyframes>
-          <text style="label" role="label" x="-18" y="-7" align="right">Thom</text>
+          <text key="name.thom" style="label" role="label" x="-18" y="-7" align="right">Thom</text>
           <use href="#pointer" x="-20" y="-30"/>
         </group>
         <group id="celia">
@@ -86,7 +136,7 @@
             <k t="3.5s" value="translate(1005, 104)"/>
             <k t="4s" value="translate(985, 114)"/>
           </keyframes>
-          <text style="label" role="label" x="18" y="-7">Celia</text>
+          <text key="name.celia" style="label" role="label" x="18" y="-7">Celia</text>
           <use href="#pointer" x="-20" y="-30"/>
         </group>
       </group>
@@ -100,8 +150,8 @@
           <k t="6s" value="translate(-960, 0)"/>
         </keyframes>
         <use href="#lt-bar" x="0" y="28"/>
-        <text key="lt.name" style="lt-name" role="lower-third" x="36" y="86">Thom and Celia</text>
-        <text key="lt.role" style="lt-role" role="lower-third"
+        <text id="lt-name-text" key="lt.name" style="lt-name" role="lower-third" x="36" y="86">Thom and Celia</text>
+        <text id="lt-role-text" key="lt.role" style="lt-role" role="lower-third"
               x="36" y="130" width="700" fit="shrink">The opening scene, filmed in Amsterdam</text>
       </group>
     </layer>

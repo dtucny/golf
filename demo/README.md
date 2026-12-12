@@ -26,7 +26,8 @@ The delivery encode defaults to 360 lines at 150 kbit/s with x264. Change it wit
 ```sh
 LOW_HEIGHT=240 LOW_BITRATE=80k demo/build.sh bbb
 CODEC=libsvtav1 LOW_BITRATE=100k demo/build.sh tos
-LANG_TAG=es demo/build.sh bbb          # the same delivery file, Spanish graphics
+LANG_TAG=ar demo/build.sh bbb          # the same delivery file, Arabic graphics
+                                       # (es, fr, de, zh-Hans, ja, ar)
 DISPLAY_SIZE=3840x2160 demo/build.sh bbb
 ```
 
@@ -34,7 +35,8 @@ DISPLAY_SIZE=3840x2160 demo/build.sh bbb
 
 | File | Contents |
 | --- | --- |
-| [bbb.gol](bbb.gol), [tos.gol](tos.gol) | The overlays: title card, lower third, name labels that follow the characters, a persistent credit line; English with Spanish strings |
+| [bbb.gol](bbb.gol), [tos.gol](tos.gol) | The overlays: title card, lower third, name labels that follow the characters, a persistent credit line. Seven languages: English, Spanish, French, German, Simplified Chinese, Japanese and Arabic |
+| [fonts/](fonts/) | Subsets of Noto Sans for Chinese, Japanese and Arabic, and [subset.py](fonts/subset.py), which rebuilds them when the strings change |
 | [label-burned.gol](label-burned.gol), [label-golf.gol](label-golf.gol) | The labels on the two halves of the comparison |
 | [fetch.sh](fetch.sh) | Downloads the films and cuts the clips |
 | [build.sh](build.sh) | Builds both routes and the comparison |
@@ -45,5 +47,9 @@ The films are not part of this repository; `fetch.sh` downloads them from downlo
 
 - *Big Buck Bunny* © 2008 Blender Foundation, [www.bigbuckbunny.org](https://www.bigbuckbunny.org), licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 - *Tears of Steel* (CC) Blender Foundation, [mango.blender.org](https://mango.blender.org), licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+The fonts in [fonts/](fonts/) are subsets of Noto Sans SC, Noto Sans JP and Noto Sans Arabic, under the [SIL Open Font License](fonts/LICENSE.txt).
+
+The translations were written with the overlays and have not been reviewed by native speakers.
 
 The overlays and scripts here are under the repository's code licence, MIT or Apache-2.0.
