@@ -60,8 +60,10 @@ case "$CODEC" in libx264 | libx265) preset=(-preset "${PRESET:-slow}") ;; esac
 lang=()
 [[ -n "${LANG_TAG:-}" ]] && lang=(--lang "$LANG_TAG")
 ff() { ffmpeg -v error -y "$@"; }
+# Say what the picture is, so players do not have to guess.
+tags=setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv
 deliver() { # in out: the small, low-bitrate encode both routes go through
-  ff -i "$1" -vf "scale=-2:$LOW_HEIGHT:flags=lanczos" -c:v "$CODEC" "${preset[@]}" \
+  ff -i "$1" -vf "scale=-2:$LOW_HEIGHT:flags=lanczos,$tags" -c:v "$CODEC" "${preset[@]}" \
     -b:v "$LOW_BITRATE" -pix_fmt yuv420p -c:a aac -b:a 48k -movflags +faststart "$2"
 }
 w="${DISPLAY_SIZE%x*}"
@@ -83,7 +85,7 @@ echo "4/6 viewer, GOLF route: upscale to $DISPLAY_SIZE and draw the overlay"
 rm "$dir/view-golf-unlabelled.mp4"
 echo "5/6 side by side"
 ff -i "$dir/view-burned.mp4" -i "$dir/view-golf.mp4" \
-  -filter_complex "[0:v][1:v]hstack=inputs=2" -map 1:a? -c:a copy \
+  -filter_complex "[0:v][1:v]hstack=inputs=2,$tags" -map 1:a? -c:a copy \
   -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -movflags +faststart "$dir/compare.mp4"
 echo "6/6 stills at ${STILL_AT}s"
 ff -ss "$STILL_AT" -i "$dir/compare.mp4" -frames:v 1 -update 1 "$dir/compare.png"

@@ -1,18 +1,23 @@
 //! The reference renderer for GOLF, the Graphics Overlaid Layer Format.
 //!
-//! [`Scene`] prepares a parsed document for one output size and language;
+//! [`Scene`] prepares a parsed document for one output size and language.
 //! [`Scene::render`] draws the overlay for one frame onto a transparent
-//! [`Surface`] in linear light. The caller composites that over the decoded
-//! video frame, or encodes it as an image.
+//! [`Surface`] in linear light, for the caller to composite over the video
+//! or encode as an image. [`Scene::render_onto`] draws straight onto a
+//! surface that already holds the video frame, which is what blend modes
+//! need.
 //!
-//! This is a first cut. [`Scene::unsupported`] lists what a given document
-//! uses that is not drawn yet.
+//! Output is encoded for the document's [`ColourSpace`]; see the `colour`
+//! module's notes for how this renderer reads the draft on colour.
 
+mod colour;
+mod image;
 mod scene;
 mod surface;
 mod svg;
 mod text;
-mod unsupported;
 
+pub use colour::{linear_to_srgb, srgb_to_linear, ColourSpace, Encoding};
+pub use image::Image;
 pub use scene::{RenderError, Scene, SceneOptions};
-pub use surface::{linear_to_srgb, premultiplied_linear, srgb_to_linear, Bounds, Surface};
+pub use surface::{BlendMode, Bounds, Depth, Surface};

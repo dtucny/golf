@@ -639,8 +639,20 @@ impl<'a> Checker<'a> {
 
     fn anchor(&mut self, e: &Element, anchor: &str) {
         // The draft says an anchor may carry an offset but not how it is
-        // written, so only the leading `region:point` is checked.
-        let head = anchor.split_whitespace().next().unwrap_or("");
+        // written. The reference tooling reads it as two numbers after the
+        // `region:point`, in canvas units: `lower-band:top-left 40 -10`.
+        let mut parts = anchor.split([' ', ',']).filter(|p| !p.is_empty());
+        let head = parts.next().unwrap_or("");
+        let offset: Vec<&str> = parts.collect();
+        if !matches!(offset.len(), 0 | 2) || offset.iter().any(|v| v.parse::<f64>().is_err()) {
+            self.error(
+                "enum",
+                e.pos,
+                format!(
+                    "`anchor` is `{anchor}`; an offset is two numbers after `region:point`, such as `{head} 40 -10`"
+                ),
+            );
+        }
         match head.split_once(':') {
             None => self.error(
                 "enum",

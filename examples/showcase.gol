@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A tour of the `full` profile: images, gradients, dashed strokes, clip
+     paths, masks, blend modes, repeating animation, anchors with offsets
+     and transforms about an item's centre. -->
+<golf xmlns="urn:x-golf:0.1" version="0.1" profile="full"
+      frameRate="30" xml:lang="en">
+  <head>
+    <meta name="title" content="GOLF feature showcase"/>
+    <canvas width="1920" height="1080" fit="contain">
+      <region id="cards" x="120" y="150" width="1680" height="660"/>
+    </canvas>
+    <font id="body" family="Inter" weight="400" src="fonts/Inter-Regular.woff2"/>
+    <font id="body-bold" family="Inter" weight="700" src="fonts/Inter-Bold.woff2"/>
+    <style id="caption" font="body" size="30" fill="#E2E8F0"/>
+    <style id="heading-text" font="body-bold" size="64" fill="#FFFFFF"
+           filter="shadow(0, 3, 10, #000000AA)"/>
+    <defs>
+      <svg id="card" viewBox="0 0 380 300" width="380" height="300">
+        <rect x="0" y="0" width="380" height="300" rx="18" fill="#0F172ACC"
+              stroke="#FFFFFF40" stroke-width="2"/>
+      </svg>
+    </defs>
+  </head>
+  <body>
+    <layer id="heading" z="10" begin="0s" anchor="title-safe:top-left">
+      <text style="heading-text" role="title" x="0" y="60">What the full profile draws</text>
+    </layer>
+
+    <layer id="gradients" z="20" begin="0s" anchor="cards:top-left">
+      <use href="#card" x="0" y="0"/>
+      <svg x="30" y="30" width="320" height="200" viewBox="0 0 320 200"
+           alt="A linear gradient bar and a radial gradient disc">
+        <linearGradient id="sunset" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#7C3AED"/>
+          <stop offset="0.5" stop-color="#EC4899"/>
+          <stop offset="1" stop-color="#F59E0B"/>
+        </linearGradient>
+        <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5" fx="0.3" fy="0.3">
+          <stop offset="0" stop-color="#FFFFFF"/>
+          <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+        </radialGradient>
+        <rect x="0" y="0" width="320" height="90" rx="12" fill="url(#sunset)"/>
+        <circle cx="60" cy="150" r="48" fill="url(#glow)"/>
+        <path d="M130 150 H310" stroke="#F8FAFC" stroke-width="10"
+              stroke-linecap="round" stroke-dasharray="26 18" fill="none"/>
+      </svg>
+      <text style="caption" role="label" x="30" y="275">Gradients, dashes</text>
+    </layer>
+
+    <layer id="images" z="20" begin="0s" anchor="cards:top-left 430 0">
+      <use href="#card" x="0" y="0"/>
+      <image src="images/backdrop.jpg" x="30" y="30" width="320" height="180"
+             alt="A soft colour gradient"/>
+      <image id="badge" src="images/badge.png" x="235" y="110" width="130"
+             origin="centre" alt="A gold star badge">
+        <animate attr="transform" from="rotate(-12)" to="rotate(12)" dur="1s"
+                 ease="in-out" repeat="indefinite"/>
+      </image>
+      <text style="caption" role="label" x="30" y="275">JPEG, PNG, repeat</text>
+    </layer>
+
+    <layer id="clips" z="20" begin="0s" anchor="cards:top-left 860 0">
+      <use href="#card" x="0" y="0"/>
+      <svg x="30" y="30" width="320" height="200" viewBox="0 0 320 200"
+           alt="Stripes clipped to a star, and stripes fading out through a mask">
+        <clipPath id="star">
+          <path d="M80 10 L100 70 L160 72 L112 110 L130 170 L80 135 L30 170 L48 110 L0 72 L60 70 Z"/>
+        </clipPath>
+        <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#FFFFFF"/>
+          <stop offset="1" stop-color="#000000"/>
+        </linearGradient>
+        <mask id="fade-out">
+          <rect x="170" y="10" width="150" height="170" fill="url(#fade)"/>
+        </mask>
+        <g clip-path="url(#star)">
+          <rect x="0" y="0" width="160" height="180" fill="#22C55E"/>
+          <path d="M-20 40 L180 0 M-20 90 L180 50 M-20 140 L180 100 M-20 190 L180 150"
+                stroke="#FDE047" stroke-width="18" fill="none"/>
+        </g>
+        <g mask="url(#fade-out)">
+          <rect x="170" y="10" width="150" height="170" fill="#38BDF8"/>
+          <path d="M170 50 H320 M170 95 H320 M170 140 H320"
+                stroke="#FFFFFF" stroke-width="14" fill="none"/>
+        </g>
+      </svg>
+      <text style="caption" role="label" x="30" y="275">Clip path, mask</text>
+    </layer>
+
+    <layer id="pulse" z="20" begin="0s" anchor="cards:top-left 1290 0">
+      <use href="#card" x="0" y="0"/>
+      <svg x="110" y="50" width="160" height="160" viewBox="0 0 160 160"
+           origin="centre" role="decoration">
+        <keyframes attr="transform" repeat="indefinite">
+          <k t="0s" value="scale(0.6) rotate(0)" ease="in-out"/>
+          <k t="1s" value="scale(1) rotate(90)" ease="in-out"/>
+          <k t="2s" value="scale(0.6) rotate(180)"/>
+        </keyframes>
+        <rect x="10" y="10" width="140" height="140" rx="24" fill="none"
+              stroke="#F472B6" stroke-width="12"/>
+        <circle cx="80" cy="80" r="26" fill="#F472B6"/>
+      </svg>
+      <text style="caption" role="label" x="30" y="275">origin="centre"</text>
+    </layer>
+
+    <layer id="tint" z="30" begin="0s" blend="multiply" anchor="cards:bottom-left 0 -260">
+      <svg x="0" y="0" width="800" height="220" viewBox="0 0 800 220" role="decoration">
+        <rect x="0" y="0" width="800" height="220" rx="18" fill="#F59E0B"/>
+      </svg>
+    </layer>
+    <layer id="light" z="31" begin="0s" blend="screen" anchor="cards:bottom-left 880 -260">
+      <svg x="0" y="0" width="800" height="220" viewBox="0 0 800 220" role="decoration">
+        <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#000000"/>
+          <stop offset="1" stop-color="#38BDF8"/>
+        </linearGradient>
+        <rect x="0" y="0" width="800" height="220" rx="18" fill="url(#beam)"/>
+      </svg>
+    </layer>
+    <layer id="blend-labels" z="40" begin="0s" anchor="cards:bottom-left 0 -260">
+      <text style="caption" role="label" x="30" y="60">blend="multiply" tints the video</text>
+      <text style="caption" role="label" x="910" y="60">blend="screen" lights it</text>
+    </layer>
+  </body>
+</golf>

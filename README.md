@@ -32,7 +32,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | Path | Contents |
 | --- | --- |
 | [`spec/`](spec/) | The specification, one file per version |
-| [`examples/`](examples/) | Example `.gol` documents, with the fonts they use |
+| [`examples/`](examples/) | Example `.gol` documents, with the fonts and images they use |
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
@@ -58,7 +58,14 @@ golf frame examples/workshop-vlog.gol -t 00:00:08:00 -o still.png
 golf render overlay.gol --video low-res.mp4 --size 1920x1080 -o out.mp4
 ```
 
-The renderer is a start, not a conformance reference yet. It draws text (shaped, wrapped, aligned, shrunk to fit), inline SVG shapes with fills and strokes, `<use>`, groups, opacity, transforms, animations and keyframes, the `shadow` and `blur` filters, regions, aspect variants and string tables, compositing in linear light. It does not yet draw `<image>`, gradients, clip paths, masks or blend modes, and it has no HDR path, no `repeat`, and no bidirectional text. `golf frame` and `golf render` warn when a document uses something that is not drawn.
+The renderer draws every visual feature of the three profiles in the draft: text (shaped, wrapped, aligned, shrunk to fit, with mixed left-to-right and right-to-left runs), PNG and JPEG images, inline SVG with gradients, dashed strokes, clip paths and masks, `<use>`, groups, opacity, transforms, animations and keyframes with `repeat`, the `shadow` and `blur` filters, blend modes, regions, anchors, aspect variants and string tables. It composites in linear light, in the document's `colourSpace`: for `rec2020`, `rec2020-pq` and `rec2020-hlg` documents `golf render` works on 16-bit frames and writes tagged 10-bit HEVC, and `golf frame` writes 16-bit PNGs. [`examples/showcase.gol`](examples/showcase.gol) exercises most of it.
+
+It is not a conformance reference yet:
+
+- Anti-aliasing comes from tiny-skia's supersampled coverage, not the analytic coverage the draft asks for.
+- A shadow's offset is rounded to whole output pixels.
+- The video must already be in the overlay's colour space; `golf` warns when its transfer characteristic differs, and does not convert it.
+- Where the draft is silent, the renderer picks a reading and documents it in the code: an anchor offset is two numbers after `region:point`; `repeat` is a whole number or `indefinite`; gradient stops are interpolated as encoded values; how colours map into each `colourSpace` is described in [`colour.rs`](crates/golf-render/src/colour.rs).
 
 The [demo](demo/) shows what this is for: the same clip delivered at 360p and 150 kbit/s, once with the graphics burned in and once with the overlay drawn by the player.
 

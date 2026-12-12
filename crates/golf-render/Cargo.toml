@@ -14,3 +14,6 @@ rustybuzz = "0.20"
 wuff = { version = "0.2", default-features = false, features = ["brotli"] }
 unicode-linebreak = "0.1"
 svgtypes = "0.16"
+unicode-bidi = "0.3"
+png.workspace = true
+zune-jpeg = "0.4"

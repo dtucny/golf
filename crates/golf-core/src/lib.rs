@@ -35,4 +35,4 @@ pub use model::{
 };
 pub use parse::parse;
 pub use time::{FrameRate, Rational, TimeError, TimeValue};
-pub use timing::{Ease, Entry, Interval, Phase, Point, ResolvedAnimation, Timeline};
+pub use timing::{Ease, Entry, Interval, Phase, Point, Repeat, ResolvedAnimation, Timeline};
