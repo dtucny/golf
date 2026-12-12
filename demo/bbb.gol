@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Overlay for a 12-second clip of Big Buck Bunny (demo/fetch.sh bbb). -->
+<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector"
+      frameRate="30" xml:lang="en" colourSpace="rec709">
+  <head>
+    <meta name="title" content="Big Buck Bunny, demo overlay"/>
+    <canvas width="1920" height="1080" fit="contain">
+      <region id="lower-band" x="96" y="800" width="1728" height="200"/>
+    </canvas>
+    <font id="body" family="Inter" weight="400" src="../examples/fonts/Inter-Regular.woff2"/>
+    <font id="body-bold" family="Inter" weight="700" src="../examples/fonts/Inter-Bold.woff2"/>
+    <style id="title" font="body-bold" size="120" fill="#FFFFFF"
+           filter="shadow(0, 4, 14, #000000AA)"/>
+    <style id="subtitle" font="body" size="40" fill="#F1F5F9"
+           filter="shadow(0, 2, 8, #000000CC)"/>
+    <style id="lt-name" font="body-bold" size="54" fill="#FFFFFF"/>
+    <style id="lt-role" font="body" size="32" fill="#D8DEE9"/>
+    <style id="badge-text" font="body-bold" size="22" fill="#FFFFFF"/>
+    <style id="credit-text" font="body" size="20" fill="#FFFFFFE6"
+           filter="shadow(0, 1, 3, #000000CC)"/>
+    <defs>
+      <svg id="lt-bar" viewBox="0 0 900 140" width="900" height="140">
+        <rect x="0" y="0" width="900" height="140" rx="12" fill="#1E293BE6"/>
+        <rect x="0" y="0" width="10" height="140" fill="#F59E0B"/>
+      </svg>
+    </defs>
+    <strings xml:lang="en">
+      <s key="title">Big Buck Bunny</s>
+      <s key="subtitle">A Blender open movie</s>
+      <s key="lt.name">Big Buck Bunny</s>
+      <s key="lt.role">A gentle giant, until someone takes his apple</s>
+      <s key="badge">OPEN MOVIE</s>
+      <s key="credit">Big Buck Bunny © 2008 Blender Foundation · www.bigbuckbunny.org · CC BY 3.0</s>
+    </strings>
+    <strings xml:lang="es">
+      <s key="subtitle">Una película abierta de Blender</s>
+      <s key="lt.role">Un gigante bonachón, hasta que alguien le quita su manzana</s>
+      <s key="badge">PELÍCULA ABIERTA</s>
+    </strings>
+  </head>
+  <body>
+    <layer id="title-card" z="10" begin="0.5s" dur="3.5s">
+      <group id="titles">
+        <animate attr="opacity" from="0" to="1" dur="12f" ease="out"/>
+        <animate attr="opacity" from="1" to="0" begin="3s" dur="15f" ease="in"/>
+        <text key="title" style="title" role="title"
+              x="960" y="540" width="1600" align="centre" fit="shrink">Big Buck Bunny</text>
+        <text key="subtitle" style="subtitle" role="title"
+              x="960" y="610" width="1600" align="centre" fit="shrink">A Blender open movie</text>
+      </group>
+    </layer>
+    <layer id="lower-third" z="20" begin="4.5s" dur="6s" anchor="lower-band:top-left">
+      <group id="lt">
+        <keyframes attr="transform">
+          <k t="0f" value="translate(-1100, 0)" ease="out"/>
+          <k t="18f" value="translate(0, 0)"/>
+          <k t="5.4s" value="translate(0, 0)" ease="in"/>
+          <k t="6s" value="translate(-1100, 0)"/>
+        </keyframes>
+        <use href="#lt-bar" x="0" y="30"/>
+        <text key="lt.name" style="lt-name" role="lower-third" x="40" y="95">Big Buck Bunny</text>
+        <text key="lt.role" style="lt-role" role="lower-third"
+              x="40" y="145" width="830" fit="shrink">A gentle giant, until someone takes his apple</text>
+      </group>
+    </layer>
+    <layer id="badge" z="30" begin="0s" anchor="title-safe:top-left">
+      <svg x="0" y="0" width="230" height="44" viewBox="0 0 230 44" role="decoration">
+        <rect x="1" y="1" width="228" height="42" rx="8" fill="#0F172A99"
+              stroke="#F59E0B" stroke-width="2"/>
+        <circle cx="24" cy="22" r="7" fill="#F59E0B"/>
+      </svg>
+      <text key="badge" style="badge-text" role="label"
+            x="44" y="30" width="176" fit="shrink">OPEN MOVIE</text>
+    </layer>
+    <layer id="credit" z="40" begin="0s" anchor="title-safe:bottom-right">
+      <text key="credit" style="credit-text" role="credit" x="0" y="0" align="right"
+            >Big Buck Bunny © 2008 Blender Foundation · www.bigbuckbunny.org · CC BY 3.0</text>
+    </layer>
+  </body>
+</golf>

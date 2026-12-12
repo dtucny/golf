@@ -13,4 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 golf-core.workspace = true
+golf-render.workspace = true
+png.workspace = true
 clap.workspace = true

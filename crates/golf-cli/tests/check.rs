@@ -149,3 +149,58 @@ fn check_needs_a_file() {
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("FILE"));
 }
+
+#[test]
+fn frame_writes_a_png_of_the_requested_size() {
+    let dir = scratch("frame");
+    let out = dir.join("still.png");
+    let output = golf(
+        &repo_root(),
+        &[
+            "frame",
+            "examples/workshop-vlog.gol",
+            "-t",
+            "00:00:08:00",
+            "--size",
+            "640x360",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    // IHDR: width then height, big-endian, at bytes 16..24.
+    assert_eq!(&bytes[16..24], &[0, 0, 2, 128, 0, 0, 1, 104]);
+}
+
+#[test]
+fn frame_refuses_an_invalid_document() {
+    let dir = scratch("frame-invalid");
+    std::fs::write(
+        dir.join("bad.gol"),
+        VALID.replace("dur=\"2s\"", "dur=\"soon\""),
+    )
+    .unwrap();
+    let output = golf(&dir, &["frame", "bad.gol", "-t", "1s", "-o", "out.png"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("bad.gol"), "{}", stderr(&output));
+    assert!(!dir.join("out.png").exists());
+}
+
+#[test]
+fn frame_rejects_a_bad_time() {
+    let output = golf(
+        &repo_root(),
+        &[
+            "frame",
+            "examples/workshop-vlog.gol",
+            "-t",
+            "later",
+            "-o",
+            "x.png",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--time"), "{}", stderr(&output));
+}

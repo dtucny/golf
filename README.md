@@ -34,7 +34,9 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`spec/`](spec/) | The specification, one file per version |
 | [`examples/`](examples/) | Example `.gol` documents, with the fonts they use |
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
+| [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
+| [`demo/`](demo/) | Overlays for two open films, and scripts that build a burned-in versus GOLF comparison |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
 
 ## Reference tooling
@@ -49,7 +51,18 @@ cargo install --path crates/golf-cli                    # install the `golf` com
 
 `golf check FILE...` validates documents against the draft. It reports malformed structure, invalid time values, unresolved references, features outside the declared profile, and fonts or images missing from disk. It exits with 0 when every file is valid, 1 when any file has an error and 2 when a file cannot be read.
 
-There is no renderer yet. The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema, the reference renderer, a burn-in CLI, player integrations, authoring bridges and muxing tools.
+`golf frame FILE -t TIME -o PNG` renders one frame of an overlay to a PNG, transparent or over a frame of `--video`. `golf render FILE --video VIDEO -o OUT` composites the overlay onto every frame of a video and encodes the result. Both take `--size WxH` for the display resolution and `--lang TAG` for the viewer's language; the overlay is drawn at that size whatever the video's own resolution. They need [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) on the `PATH` when a video is involved.
+
+```sh
+golf frame examples/workshop-vlog.gol -t 00:00:08:00 -o still.png
+golf render overlay.gol --video low-res.mp4 --size 1920x1080 -o out.mp4
+```
+
+The renderer is a start, not a conformance reference yet. It draws text (shaped, wrapped, aligned, shrunk to fit), inline SVG shapes with fills and strokes, `<use>`, groups, opacity, transforms, animations and keyframes, the `shadow` and `blur` filters, regions, aspect variants and string tables, compositing in linear light. It does not yet draw `<image>`, gradients, clip paths, masks or blend modes, and it has no HDR path, no `repeat`, and no bidirectional text. `golf frame` and `golf render` warn when a document uses something that is not drawn.
+
+The [demo](demo/) shows what this is for: the same clip delivered at 360p and 150 kbit/s, once with the graphics burned in and once with the overlay drawn by the player.
+
+The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema, player integrations, authoring bridges and muxing tools.
 
 ## Contributing
 

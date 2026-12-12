@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Overlay for a 13-second clip of Tears of Steel (demo/fetch.sh tos). -->
+<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector"
+      frameRate="24" xml:lang="en" colourSpace="rec709">
+  <head>
+    <meta name="title" content="Tears of Steel, demo overlay"/>
+    <canvas width="1920" height="800" fit="contain">
+      <region id="lower-band" x="96" y="560" width="1728" height="180"/>
+    </canvas>
+    <font id="body" family="Inter" weight="400" src="../examples/fonts/Inter-Regular.woff2"/>
+    <font id="body-bold" family="Inter" weight="700" src="../examples/fonts/Inter-Bold.woff2"/>
+    <style id="title" font="body-bold" size="104" fill="#FFFFFF"
+           filter="shadow(0, 4, 14, #000000AA)"/>
+    <style id="subtitle" font="body" size="36" fill="#F1F5F9"
+           filter="shadow(0, 2, 8, #000000CC)"/>
+    <style id="lt-name" font="body-bold" size="48" fill="#FFFFFF"/>
+    <style id="lt-role" font="body" size="30" fill="#D8DEE9"/>
+    <style id="label" font="body-bold" size="30" fill="#FFFFFF"
+           filter="shadow(0, 2, 6, #000000CC)"/>
+    <style id="credit-text" font="body" size="18" fill="#FFFFFFE6"
+           filter="shadow(0, 1, 3, #000000CC)"/>
+    <defs>
+      <svg id="lt-bar" viewBox="0 0 760 124" width="760" height="124">
+        <rect x="0" y="0" width="760" height="124" rx="10" fill="#0B1220E6"/>
+        <rect x="0" y="0" width="8" height="124" fill="#38BDF8"/>
+      </svg>
+      <svg id="pointer" viewBox="0 0 40 70" width="40" height="70">
+        <path d="M20 4 L20 52" stroke="#38BDF8" stroke-width="4" stroke-linecap="round" fill="none"/>
+        <path d="M8 46 L20 66 L32 46 Z" fill="#38BDF8"/>
+      </svg>
+    </defs>
+    <strings xml:lang="en">
+      <s key="title">Tears of Steel</s>
+      <s key="subtitle">A Blender open movie</s>
+      <s key="lt.name">Thom and Celia</s>
+      <s key="lt.role">The opening scene, filmed in Amsterdam</s>
+      <s key="credit">Tears of Steel (CC) Blender Foundation · mango.blender.org · CC BY 3.0</s>
+    </strings>
+    <strings xml:lang="es">
+      <s key="subtitle">Una película abierta de Blender</s>
+      <s key="lt.name">Thom y Celia</s>
+      <s key="lt.role">La escena inicial, rodada en Ámsterdam</s>
+    </strings>
+  </head>
+  <body>
+    <layer id="title-card" z="10" begin="0.5s" dur="3.5s">
+      <group id="titles">
+        <animate attr="opacity" from="0" to="1" dur="12f" ease="out"/>
+        <animate attr="opacity" from="1" to="0" begin="3s" dur="12f" ease="in"/>
+        <text key="title" style="title" role="title"
+              x="960" y="150" width="1600" align="centre" fit="shrink">Tears of Steel</text>
+        <text key="subtitle" style="subtitle" role="title"
+              x="960" y="210" width="1600" align="centre" fit="shrink">A Blender open movie</text>
+      </group>
+    </layer>
+    <layer id="names" z="15" begin="4.5s" dur="4s">
+      <group id="name-labels">
+        <animate attr="opacity" from="0" to="1" dur="8f"/>
+        <animate attr="opacity" from="1" to="0" begin="3.5s" dur="12f"/>
+        <text style="label" role="label" x="640" y="40" align="centre">Thom</text>
+        <use href="#pointer" x="620" y="52"/>
+        <text style="label" role="label" x="1110" y="40" align="centre">Celia</text>
+        <use href="#pointer" x="1090" y="52"/>
+      </group>
+    </layer>
+    <layer id="lower-third" z="20" begin="5s" dur="6s" anchor="lower-band:top-left">
+      <group id="lt">
+        <keyframes attr="transform">
+          <k t="0f" value="translate(-960, 0)" ease="out"/>
+          <k t="14f" value="translate(0, 0)"/>
+          <k t="5.4s" value="translate(0, 0)" ease="in"/>
+          <k t="6s" value="translate(-960, 0)"/>
+        </keyframes>
+        <use href="#lt-bar" x="0" y="28"/>
+        <text key="lt.name" style="lt-name" role="lower-third" x="36" y="86">Thom and Celia</text>
+        <text key="lt.role" style="lt-role" role="lower-third"
+              x="36" y="130" width="700" fit="shrink">The opening scene, filmed in Amsterdam</text>
+      </group>
+    </layer>
+    <layer id="credit" z="40" begin="0s" anchor="title-safe:bottom-right">
+      <text key="credit" style="credit-text" role="credit" x="0" y="0" align="right"
+            >Tears of Steel (CC) Blender Foundation · mango.blender.org · CC BY 3.0</text>
+    </layer>
+  </body>
+</golf>

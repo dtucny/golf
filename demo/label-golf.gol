@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Label for one half of the comparison that demo/build.sh makes. -->
+<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector" xml:lang="en">
+  <head>
+    <meta name="title" content="Comparison label"/>
+    <canvas width="1920" height="800" fit="contain"/>
+    <font id="body-bold" family="Inter" weight="700" src="../examples/fonts/Inter-Bold.woff2"/>
+    <style id="label-text" font="body-bold" size="30" fill="#FFFFFF"/>
+  </head>
+  <body>
+    <layer id="label" begin="0s">
+      <svg x="1300" y="24" width="540" height="56" viewBox="0 0 540 56" role="decoration">
+        <rect x="0" y="0" width="540" height="56" rx="10" fill="#0F172AD9"/>
+        <circle cx="30" cy="28" r="9" fill="#22C55E"/>
+      </svg>
+      <text style="label-text" role="label" x="56" y="63" width="470" fit="shrink"
+            transform="translate(1300, 0)">GOLF, drawn by the player</text>
+    </layer>
+  </body>
+</golf>

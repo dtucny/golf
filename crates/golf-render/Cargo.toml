@@ -1,0 +1,16 @@
+[package]
+name = "golf-render"
+description = "Reference renderer for GOLF (Graphics Overlaid Layer Format) documents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+golf-core.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+rustybuzz = "0.20"
+wuff = { version = "0.2", default-features = false, features = ["brotli"] }
+unicode-linebreak = "0.1"
+svgtypes = "0.16"
