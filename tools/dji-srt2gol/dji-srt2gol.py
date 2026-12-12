@@ -44,7 +44,7 @@ ENTRY = re.compile(
 )
 FIELD = re.compile(r"\[\s*([a-z_]+)\s*:\s*([^\]\s]+)(?:\s+([a-z_]+)\s*:\s*([^\]\s]+))?\s*\]")
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 EARTH = 6_371_000.0  # metres
 FULL_FRAME_DIAGONAL = math.hypot(36, 24)  # what "35 mm equivalent" refers to
@@ -125,6 +125,11 @@ def main():
     ap.add_argument("--video-aspect", default="16:9")
     ap.add_argument("--start", default="0", help="where the overlay starts in the clip: seconds (20 or 20s) or frames (600f)")
     ap.add_argument("--duration", help="how much of the clip to cover, in the same forms (default: to the end)")
+    ap.add_argument(
+        "--updates",
+        type=float,
+        help="how many times a second the readouts and the map marker change (default: whenever the data does)",
+    )
     ap.add_argument("--scale-bar", type=float, default=10, help="length of the picture's scale bar in metres")
     args = ap.parse_args()
 
@@ -183,7 +188,12 @@ def main():
         """Values sampled every few frames, so a readout is steady enough to read."""
         return [values[i - i % every] for i in range(count)]
 
-    half_second = max(1, round(fps / 2))
+    # With --updates, everything changes on the same frames and holds in
+    # between, so a player has nothing to redraw on the frames between.
+    if args.updates is not None and args.updates <= 0:
+        sys.exit("--updates must be more than 0")
+    every = max(1, round(fps / args.updates)) if args.updates else 1
+    half_second = max(1, round(fps / 2 / every)) * every
 
     w('<?xml version="1.0" encoding="UTF-8"?>')
     w(f"<!-- Telemetry overlay written by dji-srt2gol {__version__} from {count} frames of DJI flight data. -->")
@@ -239,7 +249,7 @@ def main():
     if args.place:
         w(f'      <text key="place" style="place" role="title" x="0" y="{y}">{escape(args.place)}</text>')
         y += 34
-    readout(0, y, [f["clock"] for f in frames], style="clock")
+    readout(0, y, held([f["clock"] for f in frames], every), style="clock")
     w("    </layer>")
 
     # The readouts.
@@ -247,13 +257,13 @@ def main():
     w('      <use href="#panel" x="0" y="0"/>')
     for x, key in [(24, "altitude"), (224, "speed"), (424, "course")]:
         w(f'      <text key="{key}" style="label" role="label" x="{x}" y="30">{key.upper()}</text>')
-    readout(24, 68, [f"{a:.1f} m" for a in altitude])
+    readout(24, 68, held([f"{a:.1f} m" for a in altitude], every))
     readout(224, 68, held([f"{s:.1f} m/s" for s in speed], half_second))
     readout(424, 68, held([f"{round(c) % 360}°" for c in course], half_second))
     for x, key in [(24, "latitude"), (324, "longitude")]:
         w(f'      <text key="{key}" style="label" role="label" x="{x}" y="106">{key.upper()}</text>')
-    readout(24, 138, [f"{float(f['latitude']):.5f}°".replace("-", "−") for f in frames], style="small")
-    readout(324, 138, [f"{float(f['longitude']):.5f}°".replace("-", "−") for f in frames], style="small")
+    readout(24, 138, held([f"{float(f['latitude']):.5f}°".replace("-", "−") for f in frames], every), style="small")
+    readout(324, 138, held([f"{float(f['longitude']):.5f}°".replace("-", "−") for f in frames], every), style="small")
     w('      <text key="camera" style="label" role="label" x="24" y="174">CAMERA</text>')
 
     def camera(f):
@@ -268,7 +278,7 @@ def main():
             parts.append(f"{num(float(f['focal_len']))} mm")
         return "  ·  ".join(parts)
 
-    readout(24, 200, [camera(f) for f in frames], style="small")
+    readout(24, 200, held([camera(f) for f in frames], every), style="small")
     w("    </layer>")
 
     # The map: north up, the path scaled to fit, a marker that follows it.
@@ -282,6 +292,10 @@ def main():
 
     step = max(1, round(fps / 3))
     marks = sorted(set(range(0, count, step)) | {count - 1})
+    # The marker glides between points a third of a second apart, or with
+    # --updates jumps from one update to the next and holds.
+    stops = marks if every == 1 else list(range(0, count, every))
+    hold = "" if every == 1 else ' ease="step-end"'
     path = " ".join(f"{x:.1f},{y:.1f}" for x, y in (on_map(east[i], north[i]) for i in marks))
     # A round length for the map's own scale bar, about a third of the box.
     metres = min((1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000), key=lambda m: abs(m * scale - box / 3))
@@ -302,14 +316,14 @@ def main():
     w('      <group id="marker">')
     w('        <keyframes attr="transform">')
     turned = 0.0
-    for j, i in enumerate(marks):
+    for j, i in enumerate(stops):
         if j:
             # Take the short way round, so 350° to 10° is a turn of 20°.
-            turned += (course[i] - course[marks[j - 1]] + 180) % 360 - 180
+            turned += (course[i] - course[stops[j - 1]] + 180) % 360 - 180
         else:
             turned = course[i]
         x, y = on_map(east[i], north[i])
-        w(f'          <k t="{i}f" value="translate({x:.1f}, {y:.1f}) rotate({turned:.1f})"/>')
+        w(f'          <k t="{i}f" value="translate({x:.1f}, {y:.1f}) rotate({turned:.1f})"{hold}/>')
     w("        </keyframes>")
     w('        <svg x="-12" y="-12" width="24" height="24" viewBox="-12 -12 24 24" alt="The drone">')
     w('          <path d="M0 -10 L7.5 8 L0 4 L-7.5 8 Z" fill="#FFFFFF" stroke="#0B1220" stroke-width="1.5"')
