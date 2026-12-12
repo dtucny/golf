@@ -1,0 +1,331 @@
+# GOLF: Graphics Overlaid Layer Format
+
+Draft specification v0.1 · 12 December 2026 · Editor: Dan
+
+## Abstract
+
+GOLF is an open XML format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
+
+This is a working draft (v0.1). Element names, attribute names and the namespace are provisional.
+
+**Goals**
+
+- Graphics stay sharp at any video bitrate and resolution, and never pass through a lossy video encode.
+- One overlay file serves several aspect ratios (16:9, 9:16, 1:1) through anchors and safe areas.
+- Text stays text: translatable, searchable, readable by screen readers, and swappable per language without re-rendering video.
+- Rendering is deterministic: the same file looks the same in every conforming player.
+- Editors can export it and players can render it with a small, implementable feature set.
+
+**Non-goals for v0.1**
+
+- Interactivity (buttons, links, branching). Players may add it later through a separate extension.
+- Replacing subtitle formats for plain dialogue captions. GOLF can carry captions, but TTML/IMSC and WebVTT remain the right choice for simple subtitles.
+- A full SVG 1.1 or CSS implementation. GOLF defines a strict subset (see Graphics profile).
+
+## Prior art
+
+No existing format combines vector graphics, styled text and a frame-accurate video timeline in an open spec that editors export and players render. Each predecessor covers part of it.
+
+| Format | What it does well | Why it is not enough |
+| --- | --- | --- |
+| ASS/SSA + libass | Styled, positioned, animated text rendered by the player; proven at scale | Text only; terse line syntax; no vectors beyond simple drawings |
+| Lottie | Vector motion graphics exported from After Effects; renderers everywhere | No video time model; JSON tied to After Effects concepts |
+| TTML / IMSC | Strict timing model and styling for broadcast subtitles | Deliberately limited graphics |
+| WebVTT | Simple web captions | Plain text, minimal styling |
+| SMIL | Timed layout and animation over video, in XML | Broad scope, little player support today |
+| MPEG-4 BIFS / LASeR | Vector scenes carried alongside video | Too complex; never widely implemented |
+| Burned-in graphics | Plays everywhere | Lossy re-encoding, fixed language, fixed aspect, not searchable |
+
+GOLF borrows the timing rigour of TTML, the player-side rendering of ASS, and a strict SVG subset for vectors. It deliberately keeps scope small, which is the lesson from SMIL and BIFS.
+
+## Core concepts
+
+A GOLF document is a timeline of layers that a player draws over video after decoding. The player evaluates the document at each frame's timestamp, so graphics are drawn fresh at display resolution and never pass through a video encoder.
+
+- **Document:** one `.gol` file, with a `head` of shared resources and a `body` of timed layers.
+- **Layer:** a timed compositing plane. Higher `z` draws on top; layers touch the video's pixels only at compositing.
+- **Item:** something visible inside a layer: text, inline SVG, an image, or an instance of a definition. Groups give items a shared transform and timing.
+- **Timeline:** every layer and item has an interval in media time. A child's times are relative to its parent.
+- **Canvas:** the resolution-independent coordinate space for all positions.
+
+```mermaid
+flowchart LR
+  subgraph DOC["GOLF document"]
+    direction TB
+    HEAD["<b>head</b><br/>canvas and regions<br/>fonts, styles, defs<br/>strings and variants"]
+    BODY["<b>body</b><br/>layers: timing, z-order<br/>groups and transforms<br/>text, svg, image, use"]
+  end
+  subgraph REN["Renderer, every frame"]
+    direction TB
+    S1["1 Resolve time at PTS"] --> S2["2 Choose variant"] --> S3["3 Lay out text"] --> S4["4 Rasterise at full res"] --> S5["5 Composite onto frame"]
+  end
+  DEC["<b>Video decoder</b><br/>decoded frame and PTS"]
+  OUT["<b>Displayed frame</b><br/>video plus sharp overlay"]
+  DOC --> REN
+  DEC --> REN
+  REN --> OUT
+```
+
+*GOLF rendering path: the player draws the overlay onto each decoded frame.*
+
+The document is parsed once; the five renderer steps run for every frame, using the decoder's timestamp to decide what is visible.
+
+## Timing model
+
+All times are media time: the presentation timestamp of the video, not wall-clock time. A renderer evaluates the document at each frame's timestamp and composites the result onto that frame.
+
+**Frame rate.** The root declares the reference frame rate as a rational, such as `frameRate="24000/1001"` or `frameRate="25"`. It is used to resolve frame counts and timecode, never to drop or duplicate frames.
+
+**Time values.** Every time attribute accepts one of four forms:
+
+| Form | Example | Meaning |
+| --- | --- | --- |
+| Seconds | `12.5s` | Decimal seconds |
+| Rational seconds | `12012/1001s` | Exact rational seconds; preferred for NTSC rates |
+| Frames | `300f` | Frame count at the declared frame rate |
+| Timecode | `00:00:12:15` | SMPTE timecode; `;` before frames marks drop-frame |
+
+**Intervals.** Layers and items carry `begin`, and either `end` or `dur`. An item's times are relative to its parent layer's `begin`. Omitted `end` means "until the parent ends".
+
+**Evaluation rule.** An item is visible on a frame when `begin <= pts < end`, using exact rational arithmetic. Animations are sampled at the frame's PTS, so a renderer never interpolates between frames on its own.
+
+**Offset.** The root `timeOffset` attribute shifts the whole document against the video, for overlays authored against a different start point (for example a 01:00:00:00 edit timecode).
+
+## Coordinate system
+
+GOLF positions everything in a resolution-independent design canvas that the renderer maps onto the video's display rectangle. A file authored at 1920 × 1080 renders identically over 4K or 8K video.
+
+**Canvas.** The root `<canvas>` element declares a reference size, such as `width="1920" height="1080"`. Units are canvas units; the origin is top-left, x to the right, y down.
+
+**Mapping.** The renderer scales the canvas uniformly to the video's display aspect, after applying the video's sample aspect ratio and any clean-aperture crop. The `fit` attribute controls aspect mismatch: `contain` (default), `cover` or `stretch`.
+
+**Safe areas.** Two named regions are predefined, following SMPTE ST 2046-1: `action-safe` (93% of width and height) and `title-safe` (90%). Authors may define more with `<region id x y width height>`.
+
+**Anchors.** Any layer or item may set `anchor` to a point on a region (`top-left`, `top`, `top-right`, `left`, `centre`, `right`, `bottom-left`, `bottom`, `bottom-right`) plus an offset. Anchored content moves with its region when the canvas aspect changes, rather than staying at fixed coordinates.
+
+**Aspect variants.** A `<variant aspect="9:16">` block overrides canvas size, regions and selected attributes by id. One file can then serve a 16:9 master and a 9:16 vertical crop, with lower thirds re-anchored instead of cut off. This is a key advantage over burned-in graphics.
+
+## Element reference
+
+The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `<golf>`, holding one `<head>` and one `<body>`.
+
+| Element | Parent | Purpose | Key attributes |
+| --- | --- | --- | --- |
+| `golf` | (root) | Document root | `version`, `frameRate`, `timeOffset`, `xml:lang`, `profile` |
+| `head` | `golf` | Resources and definitions | (none) |
+| `meta` | `head` | Title, author, rights, generator | `name`, `content` |
+| `canvas` | `head` | Reference size and mapping | `width`, `height`, `fit` |
+| `region` | `canvas` | Named area for anchoring | `id`, `x`, `y`, `width`, `height` |
+| `font` | `head` | Embedded font | `id`, `family`, `weight`, `style`, `src` |
+| `style` | `head` | Reusable set of presentation attributes | `id`, any presentation attribute |
+| `defs` | `head` | Reusable graphics, referenced by `use` | (none) |
+| `strings` | `head` | Localised text table for one language | `xml:lang` |
+| `s` | `strings` | One localised string | `key` |
+| `variant` | `head` | Overrides for another aspect ratio | `aspect`, then `<set ref attr value>` children |
+| `body` | `golf` | Timeline content | (none) |
+| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, transform |
+| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity` |
+| `text` | `layer`, `group` | A run or block of text | `id`, `key` or inline text, `style`, `x`, `y`, `width`, `align`, `fit`, `role`, `alt` |
+| `svg` | `layer`, `group` | Inline vector graphic in the SVG profile | standard SVG attributes within the profile |
+| `image` | `layer`, `group` | Raster image | `src`, `x`, `y`, `width`, `height`, `alt` |
+| `use` | `layer`, `group` | Instance of a `defs` graphic | `href`, `x`, `y`, `transform` |
+| `animate` | any visual element | Tween one attribute | `attr`, `from`, `to`, `begin`, `dur`, `ease`, `repeat` |
+| `keyframes` | any visual element | Multi-point animation of one attribute | `attr`, `ease`; children `<k t value ease>` |
+
+**Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
+
+**Easing.** `ease` takes `linear`, `in`, `out`, `in-out`, `step-start`, `step-end` or `cubic-bezier(x1,y1,x2,y2)`, matching CSS definitions.
+
+**Blend modes.** `blend` takes `normal` (default), `multiply`, `screen`, `overlay`, `darken`, `lighten` or `add`, composited in linear light (see Graphics profile).
+
+**Roles.** `role` on `text` tells players and tools what the text is for: `title`, `lower-third`, `caption`, `label`, `credit` or `decoration`. Players may let viewers hide roles (for example captions), and search tools may index them.
+
+## Graphics profile
+
+Deterministic rendering is the hardest requirement and the one previous formats failed on. GOLF therefore defines a strict subset and leaves nothing to the renderer's discretion.
+
+**SVG subset.** Inline `<svg>` may use only: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, `linearGradient`, `radialGradient`, `clipPath` and `mask`. Not allowed: `script`, `foreignObject`, CSS stylesheets, SMIL animation inside SVG (use GOLF `animate` instead), external references and `filter` (filters are defined by GOLF, below).
+
+**Filters.** Two filters only, both with exact definitions: `shadow(dx, dy, blur, colour)` and `blur(radius)`, where blur is a Gaussian with σ = radius / 2 in canvas units.
+
+**Text layout.**
+
+- Fonts must be embedded (`<font src>`, OpenType or WOFF2). Strict mode forbids system font fallback; a missing glyph renders as the font's .notdef glyph.
+- Shaping follows OpenType rules as implemented by HarfBuzz, including complex scripts and right-to-left text. Line breaking follows Unicode UAX #14.
+- `width` enables wrapping; without it, text is a single line. `fit="shrink"` scales a block down until it fits its box, never up.
+- Text is rendered as filled outlines at the final scale, not as pre-rasterised bitmaps.
+
+**Colour.**
+
+- Colours are sRGB by default. The root `colourSpace` attribute may declare `rec709`, `rec2020`, `rec2020-pq` or `rec2020-hlg` to match HDR video.
+- In HDR, graphics white maps to 203 cd/m² by default, following ITU-R BT.2408. Authors can override it with `graphicsWhite`.
+- Compositing and blending happen in linear light, with premultiplied alpha. Anti-aliasing uses analytic coverage, not multisampling, so output does not depend on GPU sample patterns.
+
+## Localisation and accessibility
+
+Because overlay text is never burned in, one video master can ship in any number of languages by swapping string tables. This is likely GOLF's strongest commercial argument.
+
+**String tables.** A `text` element with a `key` takes its content from the `<strings>` table matching the player's selected language, falling back to the root `xml:lang`. Inline text acts as the final fallback.
+
+**Layout per language.** Translated text is often longer. Authors should give localisable text a `width` and `fit="shrink"`, and may override position or size per language with `<set>` inside a `<strings>` block.
+
+**Accessibility.**
+
+- Every `image` and `svg` that carries meaning should have an `alt` attribute. Purely decorative items take `role="decoration"` and no `alt`.
+- Players should expose visible text and alt text to the platform's accessibility API as it appears, so screen readers can announce on-screen titles and labels.
+- Players should honour reduced-motion settings by jumping animations to their end state.
+
+**Search.** Tools can extract all visible text with timestamps directly from the file, without OCR. Platforms could use this to index on-screen text and to generate chapter markers from `title` roles.
+
+## Packaging
+
+GOLF has three packaging forms: a plain XML file for authoring, a zip bundle for exchange, and a track inside the video container for distribution.
+
+| Form | Extension | Media type (provisional) | Use |
+| --- | --- | --- | --- |
+| Plain document | `.gol` | `application/vnd.golf+xml` | Authoring and editing; resources referenced by relative path |
+| Bundle | `.golz` | `application/vnd.golf+zip` | Exchange; document plus fonts and images in one file |
+| Track in MKV | (inside `.mkv`) | codec ID `S_GOLF` | Distribution; resources as Matroska attachments |
+| Track in MP4 | (inside `.mp4`) | sample entry `golf` | Distribution; resources in a meta box |
+
+**Bundle layout.** A `.golz` is a zip file whose first entry is an uncompressed `mimetype` file, as in EPUB and ODF, so the type can be detected from the first bytes. The document is `overlay.gol` at the root, with `fonts/` and `images/` folders beside it.
+
+**Track carriage.** Two modes:
+
+1. **Whole-document mode.** The whole `.gol` document is one sample covering the full duration. Simple, and suitable for files under a few megabytes.
+2. **Segmented mode.** The document is split into self-contained documents, one per segment (for example 2–6 seconds, aligned with video segments). Each sample repeats the `head` resources it needs. Required for adaptive streaming (DASH, HLS) and live use.
+
+**Sidecar use.** A player finding `name.gol` or `name.golz` next to `name.mp4` should load it automatically, as players do with subtitle files.
+
+## Rendering and conformance
+
+A conforming renderer produces output within a defined tolerance of the reference renderer for every test file in its profile. Conformance is measured, not claimed.
+
+**Profiles.** The root `profile` attribute declares the minimum a renderer must support to show the file correctly.
+
+| Profile | Adds | Target players |
+| --- | --- | --- |
+| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, anchors, string tables | Any player, including TVs and set-top boxes |
+| `vector` | Inline SVG subset, gradients, `use`/`defs` | Desktop, mobile and web players |
+| `full` | Clip paths, masks, filters, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
+
+**Renderer requirements.**
+
+- Evaluate the document at each output frame's presentation timestamp, using exact rational time.
+- Render at the video's display resolution, not the canvas size, so graphics stay sharp on 4K and 8K.
+- Composite after decoding and after any video scaling, so graphics never pass through a video encoder.
+- A renderer that cannot support a file's declared profile shows nothing rather than a partial render, and reports why.
+
+**Burn-in mode.** A renderer may also composite the overlay into the video for legacy delivery. That is the only point where GOLF content passes through a lossy encode, and it happens once, at the end of the chain.
+
+**Test suite.** Each test is a `.gol` file, a short reference video and expected output frames from the reference renderer. A frame passes when every pixel is within ±2 code values (8-bit) of the reference, which allows for anti-aliasing rounding differences.
+
+## Example file
+
+The example below, also kept as [`examples/workshop-vlog.gol`](../examples/workshop-vlog.gol), covers the main features in about 100 lines: a title card that fades in and out, a lower third that slides in from the left, an arrow callout, a Filipino string table and a 9:16 vertical variant. It declares the `vector` profile because it uses inline SVG.
+
+Anchors take the form `region:point`, so `anchor="lower-band:top-left"` positions the layer's origin at the top-left of the `lower-band` region. In the 9:16 variant the region moves, and the lower third follows it without any change to the layer itself.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector"
+      frameRate="24000/1001" xml:lang="en" colourSpace="rec709">
+  <head>
+    <meta name="title" content="Workshop vlog, episode 12"/>
+    <canvas width="1920" height="1080" fit="contain">
+      <region id="lower-band" x="96" y="820" width="1728" height="200"/>
+    </canvas>
+    <font id="body" family="Inter" weight="400" src="fonts/Inter-Regular.woff2"/>
+    <font id="body-bold" family="Inter" weight="700" src="fonts/Inter-Bold.woff2"/>
+    <style id="title" font="body-bold" size="120" fill="#FFFFFF"
+           filter="shadow(0, 4, 12, #00000099)"/>
+    <style id="lt-name" font="body-bold" size="56" fill="#FFFFFF"/>
+    <style id="lt-role" font="body" size="36" fill="#D8DEE9"/>
+    <style id="label" font="body-bold" size="40" fill="#F59E0B"/>
+    <defs>
+      <svg id="lt-bar" viewBox="0 0 900 140" width="900" height="140">
+        <rect x="0" y="0" width="900" height="140" rx="12" fill="#1E293BE6"/>
+        <rect x="0" y="0" width="10" height="140" fill="#F59E0B"/>
+      </svg>
+    </defs>
+    <strings xml:lang="en">
+      <s key="title">Rebuilding the carburettor</s>
+      <s key="lt.name">Alex Rivera</s>
+      <s key="lt.role">Workshop host</s>
+      <s key="label.float">Float bowl</s>
+    </strings>
+    <strings xml:lang="fil">
+      <s key="title">Pag-aayos ng carburettor</s>
+      <s key="lt.role">Host ng workshop</s>
+      <s key="label.float">Float bowl</s>
+    </strings>
+    <variant aspect="9:16">
+      <set ref="canvas" attr="width" value="1080"/>
+      <set ref="canvas" attr="height" value="1920"/>
+      <set ref="lower-band" attr="x" value="60"/>
+      <set ref="lower-band" attr="y" value="1480"/>
+      <set ref="lower-band" attr="width" value="960"/>
+      <set ref="t-title" attr="x" value="540"/>
+      <set ref="t-title" attr="y" value="960"/>
+      <set ref="t-title" attr="width" value="960"/>
+      <set ref="callout" attr="transform" value="translate(-640, 500)"/>
+    </variant>
+  </head>
+  <body>
+    <layer id="title-card" z="10" begin="00:00:01:00" dur="4s">
+      <text id="t-title" key="title" style="title" role="title"
+            x="960" y="540" width="1600" align="centre" fit="shrink">Rebuilding the carburettor
+        <animate attr="opacity" from="0" to="1" dur="12f" ease="out"/>
+        <animate attr="opacity" from="1" to="0" begin="3.5s" dur="12f" ease="in"/>
+      </text>
+    </layer>
+    <layer id="lower-third" z="20" begin="00:00:06:00" dur="6s"
+           anchor="lower-band:top-left">
+      <group id="lt">
+        <keyframes attr="transform">
+          <k t="0f" value="translate(-1000, 0)" ease="out"/>
+          <k t="15f" value="translate(0, 0)"/>
+          <k t="5.5s" value="translate(0, 0)" ease="in"/>
+          <k t="6s" value="translate(-1000, 0)"/>
+        </keyframes>
+        <use href="#lt-bar" x="0" y="30"/>
+        <text key="lt.name" style="lt-name" role="lower-third" x="40" y="95">Alex Rivera</text>
+        <text key="lt.role" style="lt-role" role="lower-third" x="40" y="145">Workshop host</text>
+      </group>
+    </layer>
+    <layer id="callout" z="30" begin="00:00:14:00" end="00:00:18:00">
+      <svg x="1180" y="300" width="400" height="300" viewBox="0 0 400 300"
+           alt="Arrow pointing to the float bowl">
+        <path d="M20 280 C 120 200, 260 120, 360 40" stroke="#F59E0B"
+              stroke-width="10" fill="none" stroke-linecap="round"/>
+        <path d="M330 30 L372 34 L356 74 Z" fill="#F59E0B"/>
+        <animate attr="opacity" from="0" to="1" dur="8f"/>
+      </svg>
+      <text key="label.float" style="label" role="label" x="1180" y="280">Float bowl</text>
+    </layer>
+  </body>
+</golf>
+```
+
+A keyframe's `ease` applies to the segment that starts at that keyframe. The Filipino table omits `lt.name`, so the name falls back to the English string.
+
+## Tooling roadmap
+
+The spec only matters once a file can be authored, validated, rendered and played. The first milestone is a working path from an editor to a player, in this order:
+
+1. **Schema and validator.** A RELAX NG schema plus a command-line validator (`golf check`) that also flags profile violations and missing fonts.
+2. **Reference renderer.** A Rust library (`libgolf`) with a C API: XML parsing, the timing engine, text layout (rustybuzz or HarfBuzz for shaping), vector rendering (tiny-skia, as used by resvg) and linear-light compositing. Its output defines conformance.
+3. **Burn-in and preview CLI.** `golf render` composites onto a video through ffmpeg, and `golf frame` renders a single PNG at a timestamp for test fixtures.
+4. **Player integrations.** An ffmpeg filter (`-vf golf=overlay.gol`), an mpv plugin, and a web player that runs the renderer as WebAssembly over a `<video>` element.
+5. **Authoring bridges.** A DaVinci Resolve export script that turns Text+ titles and Fusion shapes into GOLF layers, plus importers for ASS/SSA and Lottie, so existing work converts in.
+6. **Muxing.** Tools to add a GOLF track to MKV and MP4, and to split documents for segmented carriage.
+
+## Open questions
+
+- **XML or JSON?** XML suits a mixed text-and-markup document and reuses SVG directly. JSON would match Lottie and web tooling. A lossless JSON mapping may be worth defining later.
+- **Spelling of attribute names.** `colourSpace` and `centre` follow British English; most web formats use American spelling (`color`, `center`). Accepting both is friendlier but complicates validation.
+- **Motion tracking.** Attaching graphics to moving objects needs per-frame transforms. Is a dense `keyframes` track enough, or does GOLF need a compact `track` element?
+- **Interactivity.** Links, chapter buttons and polls are out of scope for v0.1. Should a later version reserve hooks for them now?
+- **Live streaming.** Segmented mode handles adaptive streaming, but live graphics (scores, tickers) may need a way to update content without a new segment.
+- **Name and registration.** Check for clashes with existing `.gol` and `.golz` uses, then register media types with IANA under the vendor tree.
+- **Licence.** The spec text and reference renderer licences decide adoption. A permissive licence (CC BY for the text, MIT or Apache 2.0 for code) is the usual choice for formats that want wide support.

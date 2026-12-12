@@ -1,0 +1,46 @@
+# GOLF: Graphics Overlaid Layer Format
+
+GOLF is an open XML format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
+
+**Status: working draft v0.1.** Element names, attribute names and the namespace (`urn:x-golf:0.1`) are provisional and will change. There is no renderer yet.
+
+## Read the spec
+
+- [GOLF 0.1 draft specification](spec/golf-0.1.md)
+- [Example overlay](examples/workshop-vlog.gol): a title card, a lower third, an arrow callout, a second language and a 9:16 variant
+
+## Why
+
+- Graphics stay sharp at any video bitrate and resolution, because they never pass through a lossy video encode.
+- One overlay file serves several aspect ratios (16:9, 9:16, 1:1) through anchors and safe areas.
+- Text stays text: translatable, searchable, readable by screen readers, and swappable per language without re-rendering video.
+- Rendering is deterministic: the same file looks the same in every conforming player.
+
+## A taste
+
+```xml
+<layer id="title-card" z="10" begin="00:00:01:00" dur="4s">
+  <text key="title" style="title" role="title"
+        x="960" y="540" width="1600" align="centre" fit="shrink">Rebuilding the carburettor
+    <animate attr="opacity" from="0" to="1" dur="12f" ease="out"/>
+  </text>
+</layer>
+```
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [`spec/`](spec/) | The specification, one file per version |
+| [`examples/`](examples/) | Example `.gol` documents |
+| [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
+
+The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema and validator, a reference renderer, a burn-in CLI, player integrations, authoring bridges and muxing tools. Each gets its own directory here when work on it starts.
+
+## Contributing
+
+The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those are the best place to start. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+Not yet chosen; it is one of the spec's open questions. Until a licence is added, all rights are reserved.
