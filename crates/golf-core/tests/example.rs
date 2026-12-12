@@ -334,25 +334,15 @@ fn lists_the_fonts_as_resources() {
     );
 }
 
-/// The example declares the `vector` profile, but its `title` style uses a
-/// `shadow(...)` filter, and the draft puts filters in the `full` profile.
-/// The checker reports that, and nothing else.
+/// The example uses inline SVG, `use` and a `shadow(...)` filter, all of which
+/// its declared `vector` profile includes.
 #[test]
-fn check_finds_the_filter_outside_the_declared_profile() {
-    let findings = check(&example());
-    assert_eq!(findings.len(), 1, "{findings:#?}");
-    let finding = &findings[0];
-    assert_eq!(finding.severity, Severity::Error);
-    assert_eq!(finding.code, "profile");
-    assert_eq!(finding.pos.unwrap().line, 11);
-    assert_eq!(
-        finding.message,
-        "the `filter` attribute needs profile `full`, but the document declares `vector`"
-    );
+fn the_example_is_valid() {
+    assert_eq!(check(&example()), []);
 }
 
 #[test]
-fn the_example_is_clean_under_the_full_profile() {
+fn the_example_is_also_valid_under_the_full_profile() {
     let mut doc = example();
     doc.attrs.insert("profile".into(), "full".into());
     assert_eq!(check(&doc), []);
@@ -364,8 +354,15 @@ fn the_example_breaks_the_core_profile_in_five_places() {
     doc.attrs.insert("profile".into(), "core".into());
     let findings = check(&doc);
     assert!(
-        findings.iter().all(|d| d.code == "profile"),
+        findings
+            .iter()
+            .all(|d| d.code == "profile" && d.severity == Severity::Error),
         "{findings:#?}"
+    );
+    assert_eq!(findings[0].pos.unwrap().line, 11);
+    assert_eq!(
+        findings[0].message,
+        "the `filter` attribute needs profile `vector`, but the document declares `core`"
     );
     let features: Vec<_> = findings
         .iter()
