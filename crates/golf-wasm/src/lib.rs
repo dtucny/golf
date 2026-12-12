@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use golf_core::{Document, Rational};
-use golf_render::{Depth, Scene, SceneOptions};
+use golf_render::{Scene, SceneOptions, Surface};
 
 /// Why a scene could not be prepared.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,6 +33,11 @@ pub struct Player {
     doc: Option<Document>,
     resources: BTreeMap<String, Vec<u8>>,
     scene: Option<Scene>,
+    /// The surface every frame is drawn on, kept from frame to frame.
+    target: Option<Surface>,
+    /// [`Scene::frame_key`] of the frame in `pixels`: while the next frame's
+    /// is the same, there is nothing to draw.
+    drawn: Option<u64>,
     /// The last frame: straight-alpha RGBA, eight bits a sample.
     pixels: Vec<u8>,
     /// The rectangle of the last frame that has anything in it:
@@ -107,6 +112,8 @@ impl Player {
         match Scene::new(doc, &options, &load) {
             Ok(scene) => {
                 self.scene = Some(scene);
+                self.target = Some(Surface::new(width, height));
+                self.drawn = None;
                 self.pixels.clear();
                 self.dirty = [0; 4];
                 Ok(())
@@ -119,20 +126,34 @@ impl Player {
     }
 
     /// Draws the frame at a presentation time of `num / den` seconds.
-    pub fn render(&mut self, num: i128, den: i128) -> Result<(), String> {
-        let scene = self.scene.as_ref().ok_or("no scene is prepared")?;
+    /// Returns whether the picture changed: `false` means the frame is the
+    /// same as the one already in [`Player::pixels`], and nothing was drawn.
+    pub fn render(&mut self, num: i128, den: i128) -> Result<bool, String> {
+        let (Some(scene), Some(target)) = (&self.scene, &mut self.target) else {
+            return Err("no scene is prepared".into());
+        };
         let pts = Rational::new(num, den).ok_or("the time is not a number")?;
-        let surface = scene.render(pts).map_err(|e| e.to_string())?;
-        self.dirty = match surface.dirty() {
+        let key = scene.frame_key(pts).map_err(|e| e.to_string())?;
+        if self.drawn == Some(key) {
+            return Ok(false);
+        }
+        let stale = target.dirty();
+        target.clear();
+        self.drawn = None;
+        scene.render_onto(pts, target).map_err(|e| e.to_string())?;
+        target.to_rgba8_into(scene.colour_space(), &mut self.pixels, stale);
+        self.dirty = match target.dirty() {
             Some(b) => [b.x0, b.y0, b.x1, b.y1],
             None => [0; 4],
         };
-        self.pixels = surface.to_rgba(scene.colour_space(), Depth::Eight);
-        Ok(())
+        self.drawn = Some(key);
+        Ok(true)
     }
 
     /// The last frame drawn: `width * height * 4` bytes of straight-alpha
-    /// RGBA, or nothing before the first [`Player::render`].
+    /// RGBA, or nothing before the first [`Player::render`]. From one frame
+    /// to the next, only pixels inside the two frames' [`Player::dirty`]
+    /// rectangles change.
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
@@ -278,6 +299,9 @@ pub unsafe extern "C" fn golf_prepare(
 
 /// Draws the frame at `num / den` seconds. The numerator is a float so that
 /// JavaScript can pass it without a BigInt; it must be a whole number.
+/// Returns 1 when the picture changed, 2 when it is the same as the last
+/// frame drawn (the pixels and the dirty rectangle are as they were), and 0
+/// on failure.
 ///
 /// # Safety
 /// `player` must be live.
@@ -290,7 +314,8 @@ pub unsafe extern "C" fn golf_render(player: *mut Player, num: f64, den: u32) ->
         Err("the time is not a whole number of ticks".to_string())
     };
     match result {
-        Ok(()) => 1,
+        Ok(true) => 1,
+        Ok(false) => 2,
         Err(message) => {
             player.text = message;
             0

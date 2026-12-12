@@ -1,6 +1,7 @@
 //! Draws the inline SVG subset: shapes and groups, fills and strokes in
 //! solid colours and gradients, clip paths and masks.
 
+use std::cell::RefCell;
 use std::str::FromStr;
 
 use golf_core::Element;
@@ -19,6 +20,23 @@ pub(crate) struct Context<'a> {
     pub root: &'a Element,
     /// The document's `<defs>`, searched next.
     pub defs: &'a [Element],
+    /// Surfaces of the target's size that are free to draw on, kept from
+    /// frame to frame so that clips, masks and groups need not make new ones.
+    pub pool: &'a RefCell<Vec<Surface>>,
+}
+
+impl Context<'_> {
+    /// An empty surface the size of `like`.
+    fn scratch(&self, like: &Surface) -> Surface {
+        let kept = self.pool.borrow_mut().pop();
+        kept.filter(|s| (s.width(), s.height()) == (like.width(), like.height()))
+            .unwrap_or_else(|| Surface::new(like.width(), like.height()))
+    }
+
+    fn recycle(&self, mut surface: Surface) {
+        surface.clear();
+        self.pool.borrow_mut().push(surface);
+    }
 }
 
 fn find<'a>(e: &'a Element, id: &str) -> Option<&'a Element> {
@@ -645,7 +663,7 @@ fn apply_clip(
             None => ts = Transform::from_scale(0.0, 0.0),
         }
     }
-    let mut coverage = Surface::new(own.width(), own.height());
+    let mut coverage = ctx.scratch(own);
     let white = Paint::Solid([1.0; 4]);
     for child in &clip.children {
         let Some(path) = shape(child) else { continue };
@@ -664,6 +682,7 @@ fn apply_clip(
         apply_clip(ctx, outer, subject, ts, &mut coverage, depth + 1);
     }
     own.mask_by(&coverage, MaskKind::Alpha);
+    ctx.recycle(coverage);
 }
 
 /// Scales `own` by the mask `mask`.
@@ -676,7 +695,7 @@ fn apply_mask(
     depth: u32,
 ) {
     let bbox = bounding_box_content(subject);
-    let mut coverage = Surface::new(own.width(), own.height());
+    let mut coverage = ctx.scratch(own);
     let content_ts = if mask.attr("maskContentUnits") == Some("objectBoundingBox") {
         box_transform(bbox).map(|b| ts.pre_concat(b))
     } else {
@@ -698,7 +717,7 @@ fn apply_mask(
     } else {
         box_transform(bbox).map(|b| ts.pre_concat(b))
     };
-    let mut region = Surface::new(own.width(), own.height());
+    let mut region = ctx.scratch(own);
     if let (Some(region_ts), Some(rect)) = (region_ts, Rect::from_xywh(x, y, w, h)) {
         region.fill_path(
             &PathBuilder::from_rect(rect),
@@ -713,6 +732,8 @@ fn apply_mask(
     };
     own.mask_by(&coverage, kind);
     own.mask_by(&region, MaskKind::Alpha);
+    ctx.recycle(coverage);
+    ctx.recycle(region);
 }
 
 /// The bounding box of an element's content in its own coordinates: for the
@@ -763,7 +784,7 @@ fn with_effects(
     if clip.is_none() && mask.is_none() && group_opacity >= 1.0 {
         return draw(target);
     }
-    let mut own = Surface::new(target.width(), target.height());
+    let mut own = ctx.scratch(target);
     draw(&mut own);
     if let Some(clip) = clip {
         apply_clip(ctx, clip, e, ts, &mut own, depth);
@@ -772,6 +793,7 @@ fn with_effects(
         apply_mask(ctx, mask, e, ts, &mut own, depth);
     }
     target.draw(&own, group_opacity);
+    ctx.recycle(own);
 }
 
 fn node(

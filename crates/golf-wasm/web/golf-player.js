@@ -158,11 +158,14 @@ export class GolfPlayer {
     if (!this.#ready || this.#closed) return;
     const ticks = Math.round(time * TICKS);
     if (ticks === this.#lastTime) return;
-    if (!this.#x.golf_render(this.#handle, ticks, TICKS)) {
+    const result = this.#x.golf_render(this.#handle, ticks, TICKS);
+    if (!result) {
       console.error(`golf: ${this.#text()}`);
       return;
     }
     this.#lastTime = ticks;
+    // 2: the picture is the one already on the canvas.
+    if (result === 2) return;
     const [x0, y0, x1, y1] = [0, 1, 2, 3].map((edge) => this.#x.golf_dirty(this.#handle, edge));
     const now = x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
     // Put back every pixel that had something last time or has now:

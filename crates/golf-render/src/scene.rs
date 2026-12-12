@@ -1,8 +1,12 @@
 //! A document prepared for rendering at one output size, and the walk that
 //! draws a frame of it.
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::str::FromStr;
 
 use golf_core::{
@@ -12,7 +16,7 @@ use tiny_skia::{FillRule, Path, Rect, Transform};
 
 use crate::colour::ColourSpace;
 use crate::image::Image;
-use crate::surface::{BlendMode, Paint, Surface};
+use crate::surface::{BlendMode, Bounds, Paint, Surface};
 use crate::svg;
 use crate::text::{self, Align, Font, TextBlock};
 
@@ -67,12 +71,72 @@ pub struct Scene {
     canvas: Transform,
     canvas_size: (f32, f32),
     variant: Option<String>,
+    /// Work kept from one frame to the next. None of it changes what is
+    /// drawn, only how long drawing takes.
+    cache: RefCell<Cache>,
+    /// Surfaces of the scene's size that are free to draw on, kept to be
+    /// used again: making one means clearing every pixel of it.
+    scratch: RefCell<Vec<Surface>>,
 }
+
+#[derive(Default)]
+struct Cache {
+    /// Counts frames, to tell which kept drawings are in use.
+    frame: u64,
+    /// For each element drawn straight onto the frame, its
+    /// [`Scene::content_key`] last time. One that comes out the same twice
+    /// running is worth keeping a drawing of.
+    settled: HashMap<*const Element, u64>,
+    /// Text outlines by what they were set from.
+    outlines: HashMap<OutlineKey, Option<Rc<Path>>>,
+    /// Elements drawn on their own (for opacity, a filter or a blend mode),
+    /// as they came out, for as long as nothing in them changes.
+    composites: HashMap<*const Element, Composite>,
+}
+
+/// Everything that decides a text outline.
+#[derive(PartialEq, Eq, Hash)]
+struct OutlineKey {
+    font: String,
+    text: String,
+    size: u32,
+    width: Option<u32>,
+    align: u8,
+    shrink: bool,
+}
+
+/// An element as drawn on its own, before its opacity and blend mode.
+struct Composite {
+    /// [`Scene::content_key`] of the frame it was drawn for.
+    key: u64,
+    /// The pixels, copied from the rectangle they occupied.
+    bounds: Option<Bounds>,
+    px: Vec<[f32; 4]>,
+    /// The last frame that used it.
+    used: u64,
+}
+
+/// Outlines kept before the cache is emptied: an animated `size` makes a
+/// new outline every frame.
+const MAX_OUTLINES: usize = 512;
 
 /// One frame's view of the timeline.
 struct Frame<'a> {
     entries: HashMap<*const Element, &'a Entry<'a>>,
     time: Rational,
+}
+
+impl<'a> Frame<'a> {
+    fn new(timeline: &'a Timeline<'a>, pts: Rational) -> Frame<'a> {
+        Frame {
+            entries: timeline
+                .entries()
+                .iter()
+                .map(|e| (std::ptr::from_ref(e.element), e))
+                .collect(),
+            time: timeline.document_time(pts),
+        }
+    }
 }
 
 impl Scene {
@@ -172,6 +236,8 @@ impl Scene {
             canvas,
             canvas_size: (cw, ch),
             variant,
+            cache: RefCell::default(),
+            scratch: RefCell::default(),
         })
     }
 
@@ -242,18 +308,95 @@ impl Scene {
             )));
         }
         let timeline = Timeline::build(&self.doc).map_err(RenderError::Timing)?;
-        let frame = Frame {
-            entries: timeline
-                .entries()
-                .iter()
-                .map(|e| (std::ptr::from_ref(e.element), e))
-                .collect(),
-            time: timeline.document_time(pts),
-        };
+        let frame = Frame::new(&timeline, pts);
+        self.cache.borrow_mut().frame += 1;
         for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
             self.element(&frame, entry.element, self.canvas, target)?;
         }
         Ok(())
+    }
+
+    /// Whether anything in an element is composited with a blend mode other
+    /// than `normal`. Such an element cannot be drawn on a surface of its
+    /// own first: its blending has to see what is under it.
+    fn mixes(&self, e: &Element) -> bool {
+        let named = |holder: &Element| holder.attr("blend").is_some_and(|b| b.trim() != "normal");
+        let style = e
+            .attr("style")
+            .and_then(|id| self.doc.styles.iter().find(|s| s.id() == Some(id)));
+        named(e)
+            || style.is_some_and(named)
+            || e.animations.iter().any(|a| a.attr("attr") == Some("blend"))
+            || (e.kind == ElementKind::Use && self.definition(e).is_some_and(|d| self.mixes(d)))
+            || e.children.iter().any(|child| self.mixes(child))
+    }
+
+    /// A number that is the same for two timestamps only if their frames
+    /// are the same picture (but for the chance of two different pictures
+    /// hashing alike, which at 64 bits is not worth worrying about). A
+    /// player compares it with the last frame's to skip drawing while
+    /// nothing moves.
+    pub fn frame_key(&self, pts: Rational) -> Result<u64, RenderError> {
+        let timeline = Timeline::build(&self.doc).map_err(RenderError::Timing)?;
+        let frame = Frame::new(&timeline, pts);
+        let mut hasher = DefaultHasher::new();
+        for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
+            self.hash_changes(&frame, entry.element, false, &mut hasher);
+        }
+        Ok(hasher.finish())
+    }
+
+    /// Hashes everything about an element and what is inside it that can
+    /// differ from one frame to another: which elements are on screen, and
+    /// the value of every animated attribute. The rest of a document is the
+    /// same in every frame. With `own`, the element is known to be on
+    /// screen and its opacity and blend mode are left out, because they are
+    /// applied after it is drawn.
+    fn hash_changes(&self, frame: &Frame, e: &Element, own: bool, hasher: &mut DefaultHasher) {
+        // Elements reached through <use> are not on the timeline and never
+        // change, so there is nothing to follow there.
+        if let Some(entry) = frame.entries.get(&std::ptr::from_ref(e)) {
+            if !own {
+                let visible = entry.interval.contains(frame.time);
+                visible.hash(hasher);
+                if !visible {
+                    return;
+                }
+            }
+            for animation in &entry.animations {
+                if own && matches!(animation.attr, "opacity" | "blend") {
+                    continue;
+                }
+                animation.attr.hash(hasher);
+                self.value(frame, e, animation.attr).hash(hasher);
+            }
+        }
+        for child in &e.children {
+            self.hash_changes(frame, child, false, hasher);
+        }
+    }
+
+    /// Identifies what an element draws on its own surface this frame:
+    /// where it is, and everything in it that can change.
+    fn content_key(&self, frame: &Frame, e: &Element, ts: Transform) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for v in [ts.sx, ts.kx, ts.ky, ts.sy, ts.tx, ts.ty] {
+            v.to_bits().hash(&mut hasher);
+        }
+        self.hash_changes(frame, e, true, &mut hasher);
+        hasher.finish()
+    }
+
+    /// An empty surface of the scene's size, new or used before.
+    fn scratch(&self) -> Surface {
+        let kept = self.scratch.borrow_mut().pop();
+        kept.unwrap_or_else(|| Surface::new(self.width, self.height))
+    }
+
+    /// Hands a surface back to be used again.
+    fn recycle(&self, mut surface: Surface) {
+        surface.clear();
+        self.scratch.borrow_mut().push(surface);
     }
 
     /// An attribute's value this frame: the element's own, else its style's,
@@ -379,20 +522,51 @@ impl Scene {
             .value(frame, e, "blend")
             .and_then(|b| BlendMode::parse(&b))
             .unwrap_or(BlendMode::Normal);
-        if opacity >= 1.0 && filter.is_none() && blend == BlendMode::Normal {
+        // Most elements are drawn straight onto the frame.
+        // Elements reached through <use> are left to the <use> that draws
+        // them, and an element that blends with what is under it cannot be
+        // drawn anywhere else first.
+        let plain = opacity >= 1.0 && filter.is_none() && blend == BlendMode::Normal;
+        let timed = frame.entries.contains_key(&std::ptr::from_ref(e));
+        if plain && (!timed || self.mixes(e)) {
             return self.content(frame, e, ts, target);
         }
 
-        // Opacity and filters apply to the element as a whole, so draw it on
-        // its own surface first.
-        let mut own = Surface::new(self.width, self.height);
+        // The rest are drawn on a surface of their own first, and that
+        // drawing is kept for as long as nothing in it changes:
+        //
+        // - an element with an opacity, a filter or a blend mode, which
+        //   apply to it as a whole. A title fading in is set and filtered
+        //   once, not once a frame;
+        // - any other layer or item that came out the same two frames
+        //   running, so that the parts of a picture that stand still cost
+        //   almost nothing while another part moves.
+        let id = std::ptr::from_ref(e);
+        let key = self.content_key(frame, e, ts);
+        {
+            let mut cache = self.cache.borrow_mut();
+            let now = cache.frame;
+            if let Some(kept) = cache.composites.get_mut(&id).filter(|c| c.key == key) {
+                kept.used = now;
+                if let Some(bounds) = kept.bounds {
+                    target.blend_copy(bounds, &kept.px, opacity, blend);
+                }
+                return Ok(());
+            }
+            if plain && cache.settled.insert(id, key) != Some(key) {
+                drop(cache);
+                return self.content(frame, e, ts, target);
+            }
+        }
+
+        let mut own = self.scratch();
         self.content(frame, e, ts, &mut own)?;
         let (sx, sy) = self.canvas.get_scale();
-        match filter {
-            None => target.blend(&own, opacity, blend),
+        let drawn = match filter {
+            None => own,
             Some(Filter::Blur { radius }) => {
                 own.gaussian_blur(radius / 2.0 * sx, radius / 2.0 * sy);
-                target.blend(&own, opacity, blend);
+                own
             }
             Some(Filter::Shadow {
                 dx,
@@ -400,16 +574,52 @@ impl Scene {
                 blur,
                 colour,
             }) => {
-                let mut shadow = Surface::new(self.width, self.height);
+                let mut shadow = self.scratch();
                 let offset = ((dx * sx).round() as i64, (dy * sy).round() as i64);
                 let tint = self.space.graphics8(colour);
-                shadow.draw_offset(&own, 1.0, offset.0, offset.1, Some(tint));
-                shadow.gaussian_blur(blur / 2.0 * sx, blur / 2.0 * sy);
+                shadow.draw_shadow(&own, offset, tint, blur / 2.0 * sx, blur / 2.0 * sy);
                 shadow.draw(&own, 1.0);
-                target.blend(&shadow, opacity, blend);
+                self.recycle(own);
+                shadow
             }
-        }
+        };
+        target.blend(&drawn, opacity, blend);
+        self.keep(id, key, &drawn);
+        self.recycle(drawn);
         Ok(())
+    }
+
+    /// Keeps a copy of an element's drawing for later frames, within a
+    /// budget of two frames' worth of pixels: the drawings unused for
+    /// longest make way, but never one used this frame.
+    fn keep(&self, id: *const Element, key: u64, drawn: &Surface) {
+        let mut cache = self.cache.borrow_mut();
+        let now = cache.frame;
+        let mut px = cache.composites.remove(&id).map_or_else(Vec::new, |c| c.px);
+        let bounds = drawn.copy_dirty(&mut px);
+        let budget = 2 * self.width as usize * self.height as usize;
+        let mut held: usize = cache.composites.values().map(|c| c.px.len()).sum();
+        while held + px.len() > budget {
+            let oldest = cache
+                .composites
+                .iter()
+                .filter(|(_, c)| c.used < now)
+                .min_by_key(|(_, c)| c.used)
+                .map(|(id, c)| (*id, c.px.len()));
+            let Some((oldest, size)) = oldest else { return };
+            cache.composites.remove(&oldest);
+            held -= size;
+        }
+        let used = now;
+        cache.composites.insert(
+            id,
+            Composite {
+                key,
+                bounds,
+                px,
+                used,
+            },
+        );
     }
 
     fn content(
@@ -433,6 +643,7 @@ impl Scene {
                     space: self.space,
                     root: e,
                     defs: &self.doc.defs,
+                    pool: &self.scratch,
                 };
                 svg::draw(
                     &ctx,
@@ -483,7 +694,7 @@ impl Scene {
 
     /// The outline of a `<text>` this frame, relative to its origin, with
     /// the id of its font.
-    fn text_path(&self, frame: &Frame, e: &Element) -> Result<Option<Path>, RenderError> {
+    fn text_path(&self, frame: &Frame, e: &Element) -> Result<Option<Rc<Path>>, RenderError> {
         let Some(content) = self.doc.text_of(e, &self.lang) else {
             return Ok(None);
         };
@@ -514,10 +725,31 @@ impl Scene {
             },
             shrink: self.value(frame, e, "fit").as_deref() == Some("shrink"),
         };
-        text::outline(font, &block).map_err(|message| RenderError::Font {
-            src: font_id.clone(),
-            message,
-        })
+        // Shaping and outlining text is slow, and the same text is set the
+        // same way frame after frame.
+        let key = OutlineKey {
+            font: font_id.clone(),
+            text: block.text.to_string(),
+            size: block.size.to_bits(),
+            width: block.width.map(f32::to_bits),
+            align: block.align as u8,
+            shrink: block.shrink,
+        };
+        if let Some(path) = self.cache.borrow().outlines.get(&key) {
+            return Ok(path.clone());
+        }
+        let path = text::outline(font, &block)
+            .map_err(|message| RenderError::Font {
+                src: font_id.clone(),
+                message,
+            })?
+            .map(Rc::new);
+        let mut cache = self.cache.borrow_mut();
+        if cache.outlines.len() >= MAX_OUTLINES {
+            cache.outlines.clear();
+        }
+        cache.outlines.insert(key, path.clone());
+        Ok(path)
     }
 
     /// The box around what an element draws, in its own coordinates,
