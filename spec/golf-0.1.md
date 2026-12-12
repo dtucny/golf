@@ -134,7 +134,7 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 
 **Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
 
-**Spelling.** Names and keywords use British English spelling, which is the primary form: `colourSpace`, `centre`, and `colour` wherever it appears in a name. The American spelling (`colorSpace`, `center`, `color`) is an accepted alternative that readers must treat as identical. Tools that write GOLF should emit the British form.
+**Spelling.** Names and keywords use English spelling, which is the primary form: `colourSpace`, `centre`, and `colour` wherever it appears in a name. The American spelling (`colorSpace`, `center`, `color`) is an accepted alternative that readers must treat as identical. Tools that write GOLF should emit the English form.
 
 **Easing.** `ease` takes `linear`, `in`, `out`, `in-out`, `step-start`, `step-end` or `cubic-bezier(x1,y1,x2,y2)`, matching CSS definitions.
 
@@ -334,7 +334,7 @@ These points were open in the first draft and are now settled.
 | Question | Decision |
 | --- | --- |
 | XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). |
-| Spelling of names | British English is primary; American spelling is an accepted alternative (see Element reference). |
+| Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
 | Interactivity | In scope as an optional feature that players may choose not to implement (see Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. The mechanism is still to be designed (see Open questions). |
 | Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |

@@ -17,7 +17,7 @@ GOLF is a working draft. Nothing in it is frozen, so questions, objections and c
 
 ## Style
 
-- British English in prose and in names (`colourSpace`, `centre`). The format accepts American spelling as an alternative, but the spec and examples use the British form.
+- English spelling in prose and in names (`colourSpace`, `centre`). The format accepts American spelling as an alternative, but the spec and examples use the English form.
 - State requirements plainly: what an author writes, and what a renderer does with it.
 - Prefer a small, exactly defined feature over a broad one. The spec keeps its scope narrow on purpose.
 
