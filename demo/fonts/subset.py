@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Rebuilds the subset fonts the demo overlays use for Chinese, Japanese
-and Arabic.
+"""Rebuilds the subset fonts the demo overlays use for Chinese, Japanese,
+Arabic, Hindi, Korean, Hebrew and Thai.
 
     demo/fonts/subset.py
 
@@ -9,14 +9,19 @@ with only the characters the demo's strings need, plus printable ASCII. Run
 this again after changing those strings. It downloads the full fonts into
 demo/media/fonts-src/ (git-ignored) and needs fontTools.
 """
+import os
 import pathlib
 import string
+import unicodedata
 import urllib.request
 import xml.etree.ElementTree as ET
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
+
+# A fixed timestamp, so that a rerun with the same strings writes the same files.
+os.environ.setdefault("SOURCE_DATE_EPOCH", "1767225600")
 
 HERE = pathlib.Path(__file__).resolve().parent
 DEMO = HERE.parent
@@ -30,6 +35,10 @@ FONTS = [
     ("zh-Hans", "NotoSansSC", "notosanssc/NotoSansSC%5Bwght%5D.ttf"),
     ("ja", "NotoSansJP", "notosansjp/NotoSansJP%5Bwght%5D.ttf"),
     ("ar", "NotoSansArabic", "notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf"),
+    ("hi", "NotoSansDevanagari", "notosansdevanagari/NotoSansDevanagari%5Bwdth,wght%5D.ttf"),
+    ("ko", "NotoSansKR", "notosanskr/NotoSansKR%5Bwght%5D.ttf"),
+    ("he", "NotoSansHebrew", "notosanshebrew/NotoSansHebrew%5Bwdth,wght%5D.ttf"),
+    ("th", "NotoSansThai", "notosansthai/NotoSansThai%5Bwdth,wght%5D.ttf"),
 ]
 WEIGHTS = [("Regular", 400), ("Bold", 700)]
 
@@ -42,6 +51,9 @@ def characters(lang):
             if table.get(XML_LANG) == lang:
                 for s in table.iter(f"{NS}s"):
                     found.update(s.text or "")
+    # Shaping can split a character into its parts (Thai sara am, for one),
+    # so the parts have to be in the font too.
+    found.update(unicodedata.normalize("NFKD", "".join(found)))
     return "".join(sorted(found))
 
 

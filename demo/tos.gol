@@ -91,6 +91,57 @@
       <s key="name.thom">توم</s>
       <s key="name.celia">سيليا</s>
     </strings>
+    <strings xml:lang="hi">
+      <set ref="body" attr="src" value="fonts/NotoSansDevanagari-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansDevanagari-Bold.subset.ttf"/>
+      <s key="title">टियर्स ऑफ़ स्टील</s>
+      <s key="subtitle">Blender की ओपन मूवी</s>
+      <s key="lt.name">थॉम और सीलिया</s>
+      <s key="lt.role">शुरुआती दृश्य, एम्स्टर्डम में फ़िल्माया गया</s>
+      <s key="name.thom">थॉम</s>
+      <s key="name.celia">सीलिया</s>
+    </strings>
+    <strings xml:lang="ko">
+      <set ref="body" attr="src" value="fonts/NotoSansKR-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansKR-Bold.subset.ttf"/>
+      <s key="title">티어스 오브 스틸</s>
+      <s key="subtitle">Blender 오픈 무비</s>
+      <s key="lt.name">톰과 실리아</s>
+      <s key="lt.role">오프닝 장면, 암스테르담에서 촬영</s>
+      <s key="name.thom">톰</s>
+      <s key="name.celia">실리아</s>
+    </strings>
+    <strings xml:lang="uk">
+      <s key="subtitle">Відкритий фільм від Blender</s>
+      <s key="lt.name">Том і Селія</s>
+      <s key="lt.role">Початкова сцена, знята в Амстердамі</s>
+      <s key="name.thom">Том</s>
+      <s key="name.celia">Селія</s>
+    </strings>
+    <strings xml:lang="he">
+      <set ref="body" attr="src" value="fonts/NotoSansHebrew-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansHebrew-Bold.subset.ttf"/>
+      <set ref="lt-name-text" attr="align" value="right"/>
+      <set ref="lt-name-text" attr="x" value="736"/>
+      <set ref="lt-role-text" attr="align" value="right"/>
+      <set ref="lt-role-text" attr="x" value="736"/>
+      <s key="title">דמעות של פלדה</s>
+      <s key="subtitle">סרט פתוח של Blender</s>
+      <s key="lt.name">תום וסיליה</s>
+      <s key="lt.role">סצנת הפתיחה, צולמה באמסטרדם</s>
+      <s key="name.thom">תום</s>
+      <s key="name.celia">סיליה</s>
+    </strings>
+    <strings xml:lang="th">
+      <set ref="body" attr="src" value="fonts/NotoSansThai-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansThai-Bold.subset.ttf"/>
+      <s key="title">เทียร์สออฟสตีล</s>
+      <s key="subtitle">ภาพยนตร์เปิดจาก Blender</s>
+      <s key="lt.name">ทอมและซีเลีย</s>
+      <s key="lt.role">ฉากเปิดเรื่อง ถ่ายทำที่อัมสเตอร์ดัม</s>
+      <s key="name.thom">ทอม</s>
+      <s key="name.celia">ซีเลีย</s>
+    </strings>
   </head>
   <body>
     <layer id="title-card" z="10" begin="0.5s" dur="3.5s">
