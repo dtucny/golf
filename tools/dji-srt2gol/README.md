@@ -12,7 +12,7 @@ DJI drones can write a `.SRT` file next to each clip (turn on video captions in 
 
 ## Use
 
-It needs Python 3.8 or later and nothing else.
+It needs Python 3.8 or later and nothing else. The script imports [`tools/common/telemetry_overlay.py`](../common/telemetry_overlay.py), so keep the `tools` folder together.
 
 ```sh
 tools/dji-srt2gol/dji-srt2gol.py DJI_0129.SRT -o flight.gol \
@@ -60,7 +60,7 @@ The overlay's first frame is the clip's first frame, so a trimmed video needs an
 
 ```sh
 $ tools/dji-srt2gol/dji-srt2gol.py DJI_0129.SRT -o part.gol --start 5s --duration 6s
-part.gol: 180 frames at 30000/1001 fps, 28 m flown, mean 4.6 m/s
+part.gol: 180 frames at 30000/1001 fps, 28 m travelled, mean 4.6 m/s
 it covers frames 150 to 329 of the clip; cut the same frames from the video with:
   ffmpeg -ss 5.0050 -i CLIP.MP4 -frames:v 180 -map 0:v:0 -map 0:a? -c:v libx264 -crf 14 -c:a aac PART.mp4
 ```
