@@ -34,7 +34,7 @@ DISPLAY_SIZE=3840x2160 demo/build.sh bbb
 
 | File | Contents |
 | --- | --- |
-| [bbb.gol](bbb.gol), [tos.gol](tos.gol) | The overlays: title card, lower third, name labels, a persistent credit line; English with Spanish strings |
+| [bbb.gol](bbb.gol), [tos.gol](tos.gol) | The overlays: title card, lower third, name labels that follow the characters, a persistent credit line; English with Spanish strings |
 | [label-burned.gol](label-burned.gol), [label-golf.gol](label-golf.gol) | The labels on the two halves of the comparison |
 | [fetch.sh](fetch.sh) | Downloads the films and cuts the clips |
 | [build.sh](build.sh) | Builds both routes and the comparison |
