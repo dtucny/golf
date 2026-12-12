@@ -78,7 +78,7 @@ The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what c
 [`tools/dji-srt2gol/`](tools/dji-srt2gol/) turns the `.SRT` flight data a DJI drone writes beside a clip into an overlay: altitude, speed, course, position and camera settings as live readouts, a map of the flight path, and a scale bar for the picture. It needs only Python.
 
 ```sh
-tools/dji-srt2gol/dji-srt2gol.py DJI_0129.SRT -o flight.gol --title "Survey flight"
+tools/dji-srt2gol/dji-srt2gol.py DJI_0129.SRT -o flight.gol --title "Survey flight" --updates 10
 golf render flight.gol --video DJI_0129.MP4 -o flight-with-telemetry.mp4
 ```
 

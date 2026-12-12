@@ -1,6 +1,6 @@
 # dji-srt2gol
 
-Turns the flight data a DJI drone records beside a video into a GOLF telemetry overlay. Version 0.1.0.
+Turns the flight data a DJI drone records beside a video into a GOLF telemetry overlay. Version 0.2.0.
 
 DJI drones can write a `.SRT` file next to each clip (turn on video captions in the camera settings). It has one entry per video frame, with the time, the camera's settings and the drone's position and altitude. `dji-srt2gol.py` reads that file and writes a `.gol` overlay with:
 
@@ -33,10 +33,26 @@ The overlay names two font files, `Inter-Regular.woff2` and `Inter-Bold.woff2`, 
 | `--fonts DIR` | Folder holding the two Inter files, as a path relative to the overlay | `fonts` |
 | `--start TIME` | Where the overlay starts in the clip: seconds (`20` or `20s`) or frames (`600f`) | `0` |
 | `--duration TIME` | How much of the clip to cover | to the end |
+| `--updates N` | How many times a second the readouts and the map marker change | whenever the data does |
 | `--scale-bar METRES` | Length of the picture's scale bar | `10` |
 | `--sensor-aspect W:H` | Shape of the camera's sensor | `4:3` |
 | `--video-aspect W:H` | Shape of the video | `16:9` |
 | `--version` | Print the version | |
+
+## How often it updates
+
+The drone records every frame, and by default the overlay follows it: a readout changes on the frame its value does, and the marker glides along the path. Something then changes on almost every frame, so the player redraws on almost every frame.
+
+`--updates N` makes everything change together, N times a second, and hold in between. The frames in between are identical, and a player that notices draws nothing for them. Ten a second still reads as live:
+
+| | Size, gzipped | Frames redrawn | Mean time per frame |
+| --- | --- | --- | --- |
+| Default | 5.0 KB | all | 7.6 ms |
+| `--updates 10` | 5.9 KB | 1 in 3 | 2.7 ms |
+| `--updates 5` | 4.6 KB | 1 in 6 | 1.4 ms |
+| `--updates 2` | 3.5 KB | 1 in 15 | 0.6 ms |
+
+Measured on the 15-second demo clip with the reference renderer at 2560 by 1440, natively; a browser is slower. Speed and course never change more than twice a second, and the clock once.
 
 ## Part of a clip
 
@@ -67,7 +83,7 @@ The file records position, altitude and camera settings. It does not record spee
 - It reads the format written by recent DJI drones, with bracketed fields such as `[latitude: 77.44231]` and `[rel_alt: 52.600 abs_alt: 57.295]`. It was tested with files from a Mavic 3. Older models that use other layouts are not handled.
 - It does not cut video itself. For part of a clip it trims the overlay and prints the ffmpeg command for the video (see above).
 - Units are metric, and numbers use a decimal point in every language. GOLF 0.1 has no way to format a number for the viewer's language: each value is a piece of text.
-- Every value is a separate timed `<text>` element, so the overlay grows with the length of the flight: about 35 KB (5 KB gzipped) for 15 seconds.
+- Every value is a separate timed `<text>` element, so the overlay grows with the length of the flight: about 35 KB (5 KB gzipped) for 15 seconds. `--updates` with a low rate makes it smaller.
 
 ## Licence
 

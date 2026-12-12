@@ -51,11 +51,13 @@ DISPLAY_SIZE=3840x2160 demo/build.sh bbb
 
 ```sh
 tools/dji-srt2gol/dji-srt2gol.py demo/media/narwhal/flight.srt -o demo/narwhal.gol \
-  --fonts ../examples/fonts \
+  --fonts ../examples/fonts --updates 10 \
   --title "Narwhal survey flight" \
   --place "Inglefield Bredning, Northwest Greenland" \
   --credit "Footage and flight data: M. Ogawa, M. Kristiansen and E. A. Podolskiy, 2026 · CC BY 4.0 · doi.org/10.5281/zenodo.23794236"
 ```
+
+`--updates 10` makes the readouts and the map marker change ten times a second, so a player redraws one frame in three.
 
 The small figures are where burning in hurts most: at 360 lines the coordinates and camera settings are a few pixels tall. The clip shows the research boat moored to an ice floe; no narwhals are in this one. Speed, course and the scale bar are worked out from the recorded positions, altitude and lens, as the tool's [README](../tools/dji-srt2gol/README.md) explains.
 
