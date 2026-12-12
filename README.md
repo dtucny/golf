@@ -40,6 +40,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
 | [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
 | [`tools/dji-djmd2gol/`](tools/dji-djmd2gol/) | The same for DJI's Osmo 360 and Osmo Action cameras |
+| [`tools/sony-mxf2gol/`](tools/sony-mxf2gol/) | The same for the per-frame metadata in a Sony camera's MXF files |
 | [`demo/`](demo/) | Overlays for two open films and a drone clip, and scripts that build a burned-in versus GOLF comparison |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
 
@@ -93,7 +94,7 @@ tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 --info
 tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 -o ride.gol --title "Morning ride" --updates 10
 ```
 
-[`tools/dji-djmd2gol/`](tools/dji-djmd2gol/) reads the track DJI's Osmo 360 and Osmo Action cameras embed, with the same options.
+[`tools/dji-djmd2gol/`](tools/dji-djmd2gol/) reads the track DJI's Osmo 360 and Osmo Action cameras embed, with the same options. [`tools/sony-mxf2gol/`](tools/sony-mxf2gol/) reads the per-frame metadata in a Sony camera's MXF files: exposure, and the gyroscope and accelerometer.
 
 ## In the browser
 
