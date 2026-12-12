@@ -305,13 +305,12 @@ class GolfOverlay extends HTMLElement {
   // The document's time for the host's time, as a fraction of a second.
   // The host's time is taken to the nearest frame of the timeline first, so
   // that a host that rounds its milliseconds cannot land a frame on the
-  // wrong side of a cue.
+  // wrong side of a cue. The start offset is taken to a whole frame too.
   _when(seconds, offset) {
-    const shift = Math.round(offset * 1000);
-    if (!this._rate) return [Math.round(seconds * 1000) + shift, 1000];
+    if (!this._rate) return [Math.round((seconds + offset) * 1000), 1000];
     const [rateNum, rateDen] = this._rate;
-    const frame = Math.round((seconds * rateNum) / rateDen);
-    return [frame * rateDen * 1000 + shift * rateNum, rateNum * 1000];
+    const frame = Math.round((seconds * rateNum) / rateDen) + Math.round((offset * rateNum) / rateDen);
+    return [frame * rateDen, rateNum];
   }
 
   // Copies the renderer's picture to the canvas: every pixel that had

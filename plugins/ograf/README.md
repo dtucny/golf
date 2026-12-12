@@ -44,7 +44,7 @@ The title is in the Edit page's Effects, under Titles. Put it on a track above t
 | Property | Meaning |
 | --- | --- |
 | Language | One of the document's languages. Only there when the document has more than one |
-| Start at (seconds) | The document's time at the start of the clip, for a clip that covers a later part of the video |
+| Start at (seconds) | The document's time at the start of the clip, taken to the nearest frame, for a clip that covers a later part of the video |
 | Opacity | Of the whole overlay |
 | GOLF file | With `--file-picker` only: another document to draw in place of the one inside |
 
@@ -75,7 +75,7 @@ In Chromium, with the methods called as a host calls them:
 
 - **One document per template**, unless built with the file picker.
 - **Blend modes** other than `normal` are drawn as `normal`: the graphic cannot see the video.
-- **The clip's time is the document's time.** Trimming the head of the clip is expected to keep the overlay in step, but that is for the host to do.
+- **Trimming the head loses step.** Resolve starts a title's clock where the title starts, so a title with its head cut off, or the second half of one cut in two, plays the overlay from its beginning. Set "Start at" to the time cut off, or run [Sync GOLF Titles](../resolve/#sync-golf-titles), which does that for every title on the timeline.
 - **Mixed frame rates.** In a timeline at another frame rate than the clip's, Resolve can round the clip and the title differently: a 12 second, 30 frames a second clip in a 29.97 timeline became 359 frames and its title 360. Trim the title by the frame.
 - **Size.** Every template carries its own copy of the renderer (2.6 MB).
 
