@@ -148,7 +148,7 @@ Deterministic rendering is the hardest requirement and the one previous formats 
 
 **SVG subset.** Inline `<svg>` may use only: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, `linearGradient`, `radialGradient`, `clipPath` and `mask`. Not allowed: `script`, `foreignObject`, CSS stylesheets, SMIL animation inside SVG (use GOLF `animate` instead), external references and `filter` (filters are defined by GOLF, below).
 
-**Filters.** Two filters only, both with exact definitions: `shadow(dx, dy, blur, colour)` and `blur(radius)`, where blur is a Gaussian with σ = radius / 2 in canvas units.
+**Filters.** Two filters only, both with exact definitions: `shadow(dx, dy, blur, colour)` and `blur(radius)`, where blur is a Gaussian with σ = radius / 2 in canvas units. Both need the `vector` profile. How filters should be divided between profiles in future is an open question (see Filter tiers).
 
 **Text layout.**
 
@@ -211,8 +211,8 @@ A conforming renderer produces output within a defined tolerance of the referenc
 | Profile | Adds | Target players |
 | --- | --- | --- |
 | `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, anchors, string tables | Any player, including TVs and set-top boxes |
-| `vector` | Inline SVG subset, gradients, `use`/`defs` | Desktop, mobile and web players |
-| `full` | Clip paths, masks, filters, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
+| `vector` | Inline SVG subset, gradients, `use`/`defs`, filters (`shadow` and `blur`) | Desktop, mobile and web players |
+| `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
 
 **Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. The interactive elements themselves are not yet defined (see Open questions).
 
@@ -357,3 +357,23 @@ This was a web search and a registry lookup, not a trademark search. Registratio
 - **Interactivity design.** Which interactive elements GOLF defines (links, chapter buttons, polls), how a document declares that it uses them, and how they degrade in a player that does not implement them.
 - **Live updates.** Segmented mode handles adaptive streaming, but live graphics need a way to update content without a new segment.
 - **Registration.** Run a fuller clash check, including trademarks, then register the media types with IANA.
+- **Filter tiers.** Which filters GOLF defines, and which profile each belongs to. See below.
+
+### Filter tiers
+
+Today both filters, `shadow` and `blur`, need the `vector` profile. That leaves `core` with no way to keep text readable over video, and it treats a hard shadow the same as a wide blur. The proposal is to assign each filter to a profile by what it costs the player, not by its name.
+
+| Cost class | What the player must do | Proposed profile | Filters |
+| --- | --- | --- | --- |
+| Redraw | Draw the shape again, offset and recoloured, with no extra buffer | `core` | A shadow with no blur; possibly a text outline |
+| One bounded blur | One off-screen buffer and a blur with a capped radius | `core`, if the cap suits TV and set-top hardware | A blurred shadow up to the cap |
+| Unbounded or multi-pass | Large blurs, or several passes or buffers | `vector` | A shadow of any radius, `blur(radius)` on a whole element, several shadows on one item, glow, inner shadow |
+| Reads the video | The filter's input includes the picture underneath | `full` | Backdrop blur (a frosted-glass lower third), colour adjustment of the backdrop, content-aware shadows |
+
+Undecided:
+
+- **Value or name.** Whether one `shadow` function changes profile with its blur argument, so that a validator reads the value and an animated blur counts at its largest, or whether each tier gets its own function name.
+- **The cap.** The largest blur radius allowed in `core`, and whether it is in canvas units or relative to text size.
+- **Text outline.** Whether to add an outline filter. With a hard shadow, it is the cheap way to keep text readable over video.
+- **Which other filters to add.** The list must stay closed, and each filter needs an exact definition, or rendering stops being deterministic.
+- **Content-aware shadows.** A shadow that follows scene depth or lighting depends on analysing the video. Players only agree if the result of that analysis is carried in the file, which is the same problem as motion tracking.

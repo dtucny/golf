@@ -80,6 +80,21 @@ fn profile_violations_name_the_feature_and_both_profiles() {
         "masks needs profile `full`",
     );
 
+    let shadow = r##"<layer><text filter="shadow(0, 4, 12, #00000099)">Hi</text></layer>"##;
+    only(
+        &findings(CORE, "", shadow),
+        "profile",
+        "the `filter` attribute needs profile `vector`, but the document declares `core`",
+    );
+    assert_eq!(findings(r#"profile="vector""#, "", shadow), []);
+    let blur = r#"<layer filter="blur(8)"><text>Hi</text></layer>"#;
+    only(
+        &findings(CORE, "", blur),
+        "profile",
+        "the `filter` attribute needs profile `vector`",
+    );
+    assert_eq!(findings(r#"profile="vector""#, "", blur), []);
+
     let blend = r#"<layer blend="multiply"><text>Hi</text></layer>"#;
     only(
         &findings(CORE, "", blend),

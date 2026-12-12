@@ -416,7 +416,8 @@ impl<'a> Checker<'a> {
                     format!("`filter` is `{filter}`; expected `shadow(dx, dy, blur, colour)` or `blur(radius)`"),
                 );
             }
-            self.need(Profile::Full, "the `filter` attribute", e.pos);
+            // Both filters the draft defines, `shadow` and `blur`, are in `vector`.
+            self.need(Profile::Vector, "the `filter` attribute", e.pos);
         }
         if let Some(blend) = e.attr("blend") {
             self.keyword(e, "blend", &BLEND_MODES);

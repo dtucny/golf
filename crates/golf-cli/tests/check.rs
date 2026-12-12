@@ -40,10 +40,10 @@ const VALID: &str = r#"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core"
 </golf>
 "#;
 
-/// The spec's example declares `vector` but uses a filter, and its fonts are
-/// not in the repository, so `golf check` reports three errors.
+/// The spec's example is valid, but its fonts are not in the repository, so
+/// `golf check` reports the two missing files.
 #[test]
-fn the_example_reports_its_profile_violation_and_missing_fonts() {
+fn the_example_reports_its_missing_fonts() {
     let output = golf(&repo_root(), &["check", "examples/workshop-vlog.gol"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
@@ -51,21 +51,20 @@ fn the_example_reports_its_profile_violation_and_missing_fonts() {
         [
             "examples/workshop-vlog.gol:9:5: error[resource]: the font `fonts/Inter-Regular.woff2` does not exist",
             "examples/workshop-vlog.gol:10:5: error[resource]: the font `fonts/Inter-Bold.woff2` does not exist",
-            "examples/workshop-vlog.gol:11:5: error[profile]: the `filter` attribute needs profile `full`, but the document declares `vector`",
         ]
     );
-    assert_eq!(stderr(&output), "1 file checked: 3 errors, 0 warnings\n");
+    assert_eq!(stderr(&output), "1 file checked: 2 errors, 0 warnings\n");
 }
 
 #[test]
-fn no_resources_skips_the_font_files() {
+fn without_the_resource_check_the_example_passes() {
     let output = golf(
         &repo_root(),
         &["check", "--no-resources", "examples/workshop-vlog.gol"],
     );
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(stdout(&output).len(), 1);
-    assert!(stdout(&output)[0].contains("error[profile]"));
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty());
+    assert_eq!(stderr(&output), "1 file checked: 0 errors, 0 warnings\n");
 }
 
 #[test]
