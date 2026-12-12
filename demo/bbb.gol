@@ -8,6 +8,7 @@
       <region id="lower-band" x="96" y="800" width="1728" height="200"/>
     </canvas>
     <font id="body" family="Inter" weight="400" src="../examples/fonts/Inter-Regular.woff2"/>
+    <font id="latin" family="Inter" weight="400" src="../examples/fonts/Inter-Regular.woff2"/>
     <font id="body-bold" family="Inter" weight="700" src="../examples/fonts/Inter-Bold.woff2"/>
     <style id="title" font="body-bold" size="120" fill="#FFFFFF"
            filter="shadow(0, 4, 14, #000000AA)"/>
@@ -16,7 +17,7 @@
     <style id="lt-name" font="body-bold" size="54" fill="#FFFFFF"/>
     <style id="lt-role" font="body" size="32" fill="#D8DEE9"/>
     <style id="badge-text" font="body-bold" size="22" fill="#FFFFFF"/>
-    <style id="credit-text" font="body" size="20" fill="#FFFFFFE6"
+    <style id="credit-text" font="latin" size="20" fill="#FFFFFFE6"
            filter="shadow(0, 1, 3, #000000CC)"/>
     <defs>
       <svg id="lt-bar" viewBox="0 0 900 140" width="900" height="140">
@@ -36,6 +37,50 @@
       <s key="subtitle">Una película abierta de Blender</s>
       <s key="lt.role">Un gigante bonachón, hasta que alguien le quita su manzana</s>
       <s key="badge">PELÍCULA ABIERTA</s>
+    </strings>
+    <!-- Chinese, Japanese and Arabic swap the two text fonts for subsets of
+         Noto Sans that have their characters; Arabic also moves the lower
+         third's text to the right-hand end of its bar. -->
+    <strings xml:lang="fr">
+      <s key="subtitle">Un film libre de Blender</s>
+      <s key="lt.role">Un doux géant, jusqu'à ce qu'on lui prenne sa pomme</s>
+      <s key="badge">FILM LIBRE</s>
+    </strings>
+    <strings xml:lang="de">
+      <s key="subtitle">Ein offener Film von Blender</s>
+      <s key="lt.role">Ein sanfter Riese, bis ihm jemand den Apfel wegnimmt</s>
+      <s key="badge">OFFENER FILM</s>
+    </strings>
+    <strings xml:lang="zh-Hans">
+      <set ref="body" attr="src" value="fonts/NotoSansSC-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansSC-Bold.subset.ttf"/>
+      <s key="title">大雄兔</s>
+      <s key="subtitle">Blender 开源电影</s>
+      <s key="lt.name">大雄兔</s>
+      <s key="lt.role">温柔的巨人，直到有人抢走他的苹果</s>
+      <s key="badge">开源电影</s>
+    </strings>
+    <strings xml:lang="ja">
+      <set ref="body" attr="src" value="fonts/NotoSansJP-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansJP-Bold.subset.ttf"/>
+      <s key="title">ビッグ・バック・バニー</s>
+      <s key="subtitle">Blender のオープンムービー</s>
+      <s key="lt.name">ビッグ・バック・バニー</s>
+      <s key="lt.role">やさしい巨人。リンゴを取られるまでは</s>
+      <s key="badge">オープンムービー</s>
+    </strings>
+    <strings xml:lang="ar">
+      <set ref="body" attr="src" value="fonts/NotoSansArabic-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansArabic-Bold.subset.ttf"/>
+      <set ref="lt-name-text" attr="align" value="right"/>
+      <set ref="lt-name-text" attr="x" value="870"/>
+      <set ref="lt-role-text" attr="align" value="right"/>
+      <set ref="lt-role-text" attr="x" value="870"/>
+      <s key="title">بيغ باك باني</s>
+      <s key="subtitle">فيلم مفتوح من Blender</s>
+      <s key="lt.name">بيغ باك باني</s>
+      <s key="lt.role">عملاق لطيف، إلى أن يأخذ أحدهم تفاحته</s>
+      <s key="badge">فيلم مفتوح</s>
     </strings>
   </head>
   <body>
@@ -58,8 +103,8 @@
           <k t="6s" value="translate(-1100, 0)"/>
         </keyframes>
         <use href="#lt-bar" x="0" y="30"/>
-        <text key="lt.name" style="lt-name" role="lower-third" x="40" y="95">Big Buck Bunny</text>
-        <text key="lt.role" style="lt-role" role="lower-third"
+        <text id="lt-name-text" key="lt.name" style="lt-name" role="lower-third" x="40" y="95">Big Buck Bunny</text>
+        <text id="lt-role-text" key="lt.role" style="lt-role" role="lower-third"
               x="40" y="145" width="830" fit="shrink">A gentle giant, until someone takes his apple</text>
       </group>
     </layer>
