@@ -74,7 +74,7 @@ The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what c
 
 ## In the browser
 
-[`crates/golf-wasm/`](crates/golf-wasm/) builds the renderer as a WebAssembly module of about 2 MB (740 KB gzipped), with no generated glue. [`golf-player.js`](crates/golf-wasm/web/golf-player.js) is the other half: it draws a document on a canvas laid over a `<video>`, frame by frame, at the resolution of the screen.
+[`crates/golf-wasm/`](crates/golf-wasm/) builds the renderer as a WebAssembly module of about 2 MB (720 KB gzipped, using 128-bit SIMD), with no generated glue. [`golf-player.js`](crates/golf-wasm/web/golf-player.js) is the other half: it draws a document on a canvas laid over a `<video>`, frame by frame, at the resolution of the screen.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -90,7 +90,9 @@ await player.open("overlay.gol", { lang: "fr" });
 await player.setLanguage("ja"); // the video carries on
 ```
 
-The player fetches the fonts and images a document names, relative to the document. It is a first version: blend modes other than `normal` are drawn as `normal`, because they need the video's pixels, and a frame is drawn in full whenever the video presents one.
+The player fetches the fonts and images a document names, relative to the document. Blend modes other than `normal` are drawn as `normal` for now, because they need the video's pixels.
+
+The renderer keeps work from frame to frame: text outlines, the drawing of any element that has not changed, and nothing at all is drawn while the picture stands still. On the two demo overlays a frame averages 1 to 3 ms in the browser on a canvas up to 2560 by 1440, with the slowest (a title and its shadow, drawn once) around 50 ms. `cargo run --release -p golf-render --example bench -- FILE WxH` times a document natively, frame by frame.
 
 ## Contributing
 

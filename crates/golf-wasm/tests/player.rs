@@ -35,17 +35,53 @@ fn asks_for_resources_then_draws() {
     let fetched = prepare(&mut player, None);
     assert!(fetched.iter().any(|p| p.ends_with(".woff2")), "{fetched:?}");
 
-    player.render(8, 1).unwrap();
+    assert!(player.render(8, 1).unwrap());
     assert_eq!(player.pixels().len(), 640 * 360 * 4);
     let [x0, y0, x1, y1] = player.dirty();
     assert!(x1 > x0 && y1 > y0, "the lower third is on screen at 8 s");
     assert!(x1 <= 640 && y1 <= 360);
     assert!(player.pixels().chunks(4).any(|p| p[3] == 255));
 
-    // Before anything begins the frame is empty.
-    player.render(0, 1).unwrap();
+    // A moment later nothing has moved: the frame is reported unchanged,
+    // and the pixels are still the ones a fresh draw gives.
+    let before = player.pixels().to_vec();
+    assert!(!player.render(801, 100).unwrap());
+    assert_eq!(player.pixels(), before);
+    let mut fresh = open();
+    prepare(&mut fresh, None);
+    fresh.render(801, 100).unwrap();
+    assert_eq!(fresh.pixels(), before);
+
+    // Before anything begins the frame is empty, with nothing left behind.
+    assert!(player.render(0, 1).unwrap());
     assert_eq!(player.dirty(), [0; 4]);
     assert!(player.pixels().iter().all(|&b| b == 0));
+}
+
+/// Frames drawn one after another by one player, with everything it keeps
+/// between them, are the frames a new player draws from nothing.
+#[test]
+fn kept_work_does_not_change_the_picture() {
+    let mut player = open();
+    prepare(&mut player, None);
+    for n in 0..150 {
+        // Every fifth of a second for thirty seconds, then back again.
+        let tick = if n < 75 { n * 2 } else { (150 - n) * 2 - 1 };
+        player.render(tick, 5).unwrap();
+        if n % 9 == 0 {
+            let mut fresh = open();
+            prepare(&mut fresh, None);
+            fresh.render(tick, 5).unwrap();
+            let differing = player
+                .pixels()
+                .iter()
+                .zip(fresh.pixels())
+                .filter(|(a, b)| a.abs_diff(**b) > 1)
+                .count();
+            assert_eq!(differing, 0, "at {tick}/5 s");
+            assert_eq!(player.dirty(), fresh.dirty(), "at {tick}/5 s");
+        }
+    }
 }
 
 #[test]
@@ -104,6 +140,7 @@ fn c_interface_round_trip() {
             }
         }
         assert_eq!(golf_render(player, 8.0 * 90000.0, 90000), 1);
+        assert_eq!(golf_render(player, 8.01 * 90000.0, 90000), 2);
         assert_eq!(golf_pixels_len(player), 320 * 180 * 4);
         assert!(golf_dirty(player, 2) > golf_dirty(player, 0));
         assert_eq!(golf_render(player, 0.5, 1), 0);

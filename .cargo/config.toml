@@ -1,0 +1,5 @@
+# The WebAssembly module uses 128-bit SIMD, which every current browser has
+# (Chrome 91, Firefox 89, Safari 16.4). The renderer's pixel loops work on
+# four floats at a time, so it is worth a good deal.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]
