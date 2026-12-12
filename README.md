@@ -39,8 +39,9 @@ The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what c
 
 ## Contributing
 
-The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those are the best place to start. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those are the best place to start. Points already settled are under [decisions](spec/golf-0.1.md#decisions). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-Not yet chosen; it is one of the spec's open questions. Until a licence is added, all rights are reserved.
+- The specification and other documentation (`spec/`, `README.md`, `CONTRIBUTING.md`) are licensed under [CC BY 4.0](LICENSE-CC-BY-4.0).
+- Code and examples (`scripts/`, `examples/`, and tooling added later) are licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.

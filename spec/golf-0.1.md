@@ -18,9 +18,9 @@ This is a working draft (v0.1). Element names, attribute names and the namespace
 
 **Non-goals for v0.1**
 
-- Interactivity (buttons, links, branching). Players may add it later through a separate extension.
 - Replacing subtitle formats for plain dialogue captions. GOLF can carry captions, but TTML/IMSC and WebVTT remain the right choice for simple subtitles.
 - A full SVG 1.1 or CSS implementation. GOLF defines a strict subset (see Graphics profile).
+- Requiring interactivity. GOLF will support it (buttons, links, branching) as an optional feature that players may choose not to implement; see Rendering and conformance.
 
 ## Prior art
 
@@ -134,6 +134,8 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 
 **Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
 
+**Spelling.** Names and keywords use British English spelling, which is the primary form: `colourSpace`, `centre`, and `colour` wherever it appears in a name. The American spelling (`colorSpace`, `center`, `color`) is an accepted alternative that readers must treat as identical. Tools that write GOLF should emit the British form.
+
 **Easing.** `ease` takes `linear`, `in`, `out`, `in-out`, `step-start`, `step-end` or `cubic-bezier(x1,y1,x2,y2)`, matching CSS definitions.
 
 **Blend modes.** `blend` takes `normal` (default), `multiply`, `screen`, `overlay`, `darken`, `lighten` or `add`, composited in linear light (see Graphics profile).
@@ -179,23 +181,26 @@ Because overlay text is never burned in, one video master can ship in any number
 
 ## Packaging
 
-GOLF has three packaging forms: a plain XML file for authoring, a zip bundle for exchange, and a track inside the video container for distribution.
+GOLF has three packaging forms: a plain document for authoring, a zip bundle for exchange, and a track inside the video container for distribution. A plain document has two serialisations, XML and JSON, which carry the same content.
 
 | Form | Extension | Media type (provisional) | Use |
 | --- | --- | --- | --- |
-| Plain document | `.gol` | `application/vnd.golf+xml` | Authoring and editing; resources referenced by relative path |
+| Plain document, XML | `.gol` or `.golx` | `application/vnd.golf+xml` | Authoring and editing; resources referenced by relative path |
+| Plain document, JSON | `.golj` | `application/vnd.golf+json` | The same document for JSON tooling; resources referenced by relative path |
 | Bundle | `.golz` | `application/vnd.golf+zip` | Exchange; document plus fonts and images in one file |
 | Track in MKV | (inside `.mkv`) | codec ID `S_GOLF` | Distribution; resources as Matroska attachments |
 | Track in MP4 | (inside `.mp4`) | sample entry `golf` | Distribution; resources in a meta box |
 
-**Bundle layout.** A `.golz` is a zip file whose first entry is an uncompressed `mimetype` file, as in EPUB and ODF, so the type can be detected from the first bytes. The document is `overlay.gol` at the root, with `fonts/` and `images/` folders beside it.
+**Serialisations.** XML is the default: a `.gol` file is XML. Authors who want the name to say which serialisation a file uses can name it `.golx` for XML or `.golj` for JSON. The JSON serialisation is a lossless mapping of the XML one, so a document converts in either direction without change. The mapping itself is not yet defined; until it is, this specification describes the XML form only.
+
+**Bundle layout.** A `.golz` is a zip file whose first entry is an uncompressed `mimetype` file, as in EPUB and ODF, so the type can be detected from the first bytes. The document is `overlay.gol` (or `overlay.golx` or `overlay.golj`) at the root, with `fonts/` and `images/` folders beside it.
 
 **Track carriage.** Two modes:
 
 1. **Whole-document mode.** The whole `.gol` document is one sample covering the full duration. Simple, and suitable for files under a few megabytes.
 2. **Segmented mode.** The document is split into self-contained documents, one per segment (for example 2–6 seconds, aligned with video segments). Each sample repeats the `head` resources it needs. Required for adaptive streaming (DASH, HLS) and live use.
 
-**Sidecar use.** A player finding `name.gol` or `name.golz` next to `name.mp4` should load it automatically, as players do with subtitle files.
+**Sidecar use.** A player finding `name.gol`, `name.golx`, `name.golj` or `name.golz` next to `name.mp4` should load it automatically, as players do with subtitle files.
 
 ## Rendering and conformance
 
@@ -208,6 +213,8 @@ A conforming renderer produces output within a defined tolerance of the referenc
 | `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, anchors, string tables | Any player, including TVs and set-top boxes |
 | `vector` | Inline SVG subset, gradients, `use`/`defs` | Desktop, mobile and web players |
 | `full` | Clip paths, masks, filters, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
+
+**Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. The interactive elements themselves are not yet defined (see Open questions).
 
 **Renderer requirements.**
 
@@ -320,12 +327,33 @@ The spec only matters once a file can be authored, validated, rendered and playe
 5. **Authoring bridges.** A DaVinci Resolve export script that turns Text+ titles and Fusion shapes into GOLF layers, plus importers for ASS/SSA and Lottie, so existing work converts in.
 6. **Muxing.** Tools to add a GOLF track to MKV and MP4, and to split documents for segmented carriage.
 
+## Decisions
+
+These points were open in the first draft and are now settled.
+
+| Question | Decision |
+| --- | --- |
+| XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). |
+| Spelling of names | British English is primary; American spelling is an accepted alternative (see Element reference). |
+| Interactivity | In scope as an optional feature that players may choose not to implement (see Rendering and conformance). |
+| Live streaming | GOLF will support live graphics such as scores and tickers. The mechanism is still to be designed (see Open questions). |
+| Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |
+
+## Name and registration
+
+Clashes with existing uses of the name and extensions should be checked early, before the media types are registered with IANA under the vendor tree. A first check on 12 December 2026 found:
+
+- No media type containing `golf`, and none beginning `vnd.gol`, in the IANA `application` registry.
+- No established use of `.golx`, `.golj` or `.golz` in the file-extension databases searched.
+- `.gol` is listed in one file-extension database with no program or format attached to it.
+- No other graphics or video format named GOLF.
+
+This was a web search and a registry lookup, not a trademark search. Registration itself has not started.
+
 ## Open questions
 
-- **XML or JSON?** XML suits a mixed text-and-markup document and reuses SVG directly. JSON would match Lottie and web tooling. A lossless JSON mapping may be worth defining later.
-- **Spelling of attribute names.** `colourSpace` and `centre` follow British English; most web formats use American spelling (`color`, `center`). Accepting both is friendlier but complicates validation.
-- **Motion tracking.** Attaching graphics to moving objects needs per-frame transforms. Is a dense `keyframes` track enough, or does GOLF need a compact `track` element?
-- **Interactivity.** Links, chapter buttons and polls are out of scope for v0.1. Should a later version reserve hooks for them now?
-- **Live streaming.** Segmented mode handles adaptive streaming, but live graphics (scores, tickers) may need a way to update content without a new segment.
-- **Name and registration.** Check for clashes with existing `.gol` and `.golz` uses, then register media types with IANA under the vendor tree.
-- **Licence.** The spec text and reference renderer licences decide adoption. A permissive licence (CC BY for the text, MIT or Apache 2.0 for code) is the usual choice for formats that want wide support.
+- **JSON mapping.** The JSON serialisation must map losslessly to the XML one, including mixed content such as a `text` element that holds both characters and `animate` children. The mapping is not yet written.
+- **Motion tracking.** Attaching graphics to moving objects needs per-frame transforms. Is a dense `keyframes` track enough, or does GOLF need a compact `track` element? Undecided.
+- **Interactivity design.** Which interactive elements GOLF defines (links, chapter buttons, polls), how a document declares that it uses them, and how they degrade in a player that does not implement them.
+- **Live updates.** Segmented mode handles adaptive streaming, but live graphics need a way to update content without a new segment.
+- **Registration.** Run a fuller clash check, including trademarks, then register the media types with IANA.

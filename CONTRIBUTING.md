@@ -17,6 +17,10 @@ GOLF is a working draft. Nothing in it is frozen, so questions, objections and c
 
 ## Style
 
-- British English, matching the spec's attribute names (`colourSpace`, `centre`).
+- British English in prose and in names (`colourSpace`, `centre`). The format accepts American spelling as an alternative, but the spec and examples use the British form.
 - State requirements plainly: what an author writes, and what a renderer does with it.
 - Prefer a small, exactly defined feature over a broad one. The spec keeps its scope narrow on purpose.
+
+## Licensing of contributions
+
+Contributions to the specification and documentation are licensed under CC BY 4.0. Contributions of code and examples are licensed under MIT or Apache 2.0, at the user's choice. By opening a pull request you agree to license your contribution on those terms.
