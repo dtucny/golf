@@ -58,6 +58,20 @@ export class GolfRenderer {
   }
 }
 
+// The time of the frame the video is showing. A frame callback gives the
+// exact time of the presented frame, which is better than currentTime, but
+// Firefox keeps counting through a loop (12.03 s for the first frame of the
+// second pass of a 12 s clip), so times that are far from the video's
+// position are wrapped, and distrusted if still far.
+function frameTime(video, frame) {
+  const position = video.currentTime;
+  if (!frame) return position;
+  let time = frame.mediaTime;
+  const far = () => Math.abs(time - position) > 0.25;
+  if (far() && Number.isFinite(video.duration) && video.duration > 0) time %= video.duration;
+  return far() ? position : time;
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -252,7 +266,7 @@ export class GolfPlayer {
     const exact = "requestVideoFrameCallback" in video;
     const step = (_now, frame) => {
       if (this.#closed || video !== this.#video) return;
-      this.draw(frame ? frame.mediaTime : video.currentTime);
+      this.draw(frameTime(video, frame));
       this.#frameRequest = exact
         ? video.requestVideoFrameCallback(step)
         : requestAnimationFrame(() => step());
