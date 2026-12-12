@@ -3,3 +3,4 @@
 .claude/settings.local.json
 /target
 /demo/media/
+__pycache__/

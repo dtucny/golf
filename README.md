@@ -38,6 +38,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
+| [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
 | [`demo/`](demo/) | Overlays for two open films and a drone clip, and scripts that build a burned-in versus GOLF comparison |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
 
@@ -73,7 +74,7 @@ The [demo](demo/) shows what this is for: the same clip delivered at 360p and 15
 
 The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema, player integrations, authoring bridges and muxing tools.
 
-## Telemetry from a drone
+## Telemetry overlays
 
 [`tools/dji-srt2gol/`](tools/dji-srt2gol/) turns the `.SRT` flight data a DJI drone writes beside a clip into an overlay: altitude, speed, course, position and camera settings as live readouts, a map of the flight path, and a scale bar for the picture. It needs only Python.
 
@@ -83,6 +84,13 @@ golf render flight.gol --video DJI_0129.MP4 -o flight-with-telemetry.mp4
 ```
 
 [`demo/narwhal.gol`](demo/narwhal.gol) is its output for a clip filmed over a fjord in Greenland.
+
+[`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) does the same for the metadata track a GoPro embeds in its MP4 files: speed, altitude, g-force, position and exposure, with a map of the path. `--info` lists what a file holds.
+
+```sh
+tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 --info
+tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 -o ride.gol --title "Morning ride" --updates 10
+```
 
 ## In the browser
 
