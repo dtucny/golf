@@ -36,6 +36,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
+| [`crates/golf-mpv/`](crates/golf-mpv/) | A plugin for the mpv player that draws a `.gol` file over the video it sits beside |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
 | [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
@@ -117,6 +118,17 @@ await player.setLanguage("ja"); // the video carries on
 The player fetches the fonts and images a document names, relative to the document. Blend modes other than `normal` are drawn as `normal` for now, because they need the video's pixels.
 
 The renderer keeps work from frame to frame: text outlines, the drawing of any element that has not changed, and nothing at all is drawn while the picture stands still. On the two demo overlays a frame averages 1 to 3 ms in the browser on a canvas up to 2560 by 1440, with the slowest (a title and its shadow, drawn once) around 50 ms. `cargo run --release -p golf-render --example bench -- FILE WxH` times a document natively, frame by frame.
+
+## In mpv
+
+[`crates/golf-mpv/`](crates/golf-mpv/) is a plugin for the [mpv](https://mpv.io) player. Play a video with a `.gol` file of the same name beside it and the overlay is drawn over the picture at the window's resolution, in step with the video.
+
+```sh
+cargo build --release -p golf-mpv
+mpv --script=$PWD/target/release/libgolf_mpv.so video.mp4      # looks for video.gol
+```
+
+Its [README](crates/golf-mpv/README.md) covers installing it, its keys and options, and how its timing was checked.
 
 ## Contributing
 

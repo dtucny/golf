@@ -1,0 +1,16 @@
+[package]
+name = "golf-mpv"
+description = "An mpv plugin that draws GOLF (Graphics Overlaid Layer Format) overlays over the video"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "golf_mpv"
+crate-type = ["cdylib"]
+
+[dependencies]
+golf-wasm = { path = "../golf-wasm" }

@@ -162,6 +162,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "golf-mpv"
+version = "0.1.0"
+dependencies = [
+ "golf-wasm",
+]
+
+[[package]]
 name = "golf-render"
 version = "0.1.0"
 dependencies = [
