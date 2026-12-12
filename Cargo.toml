@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/golf-core", "crates/golf-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/dtucny/golf"
+
+[workspace.dependencies]
+golf-core = { path = "crates/golf-core", version = "0.1.0" }
+roxmltree = "0.21"
+clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }

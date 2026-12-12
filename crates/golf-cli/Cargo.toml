@@ -1,0 +1,16 @@
+[package]
+name = "golf-cli"
+description = "Command-line tool for GOLF (Graphics Overlaid Layer Format) documents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "golf"
+path = "src/main.rs"
+
+[dependencies]
+golf-core.workspace = true
+clap.workspace = true

@@ -2,7 +2,7 @@
 
 GOLF is an open XML format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
 
-**Status: working draft v0.1.** Element names, attribute names and the namespace (`urn:x-golf:0.1`) are provisional and will change. There is no renderer yet.
+**Status: working draft v0.1.** Element names, attribute names and the namespace (`urn:x-golf:0.1`) are provisional and will change. There is a validator, but no renderer yet.
 
 ## Read the spec
 
@@ -33,9 +33,23 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | --- | --- |
 | [`spec/`](spec/) | The specification, one file per version |
 | [`examples/`](examples/) | Example `.gol` documents |
+| [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
+| [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
 
-The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema and validator, a reference renderer, a burn-in CLI, player integrations, authoring bridges and muxing tools. Each gets its own directory here when work on it starts.
+## Reference tooling
+
+The reference tooling is a Cargo workspace. It needs [Rust](https://www.rust-lang.org/tools/install) 1.85 or later.
+
+```sh
+cargo test --workspace                                  # run the tests
+cargo run -p golf-cli -- check examples/workshop-vlog.gol
+cargo install --path crates/golf-cli                    # install the `golf` command
+```
+
+`golf check FILE...` validates documents against the draft. It reports malformed structure, invalid time values, unresolved references, features outside the declared profile, and fonts or images missing from disk. It exits with 0 when every file is valid, 1 when any file has an error and 2 when a file cannot be read.
+
+There is no renderer yet. The [tooling roadmap](spec/golf-0.1.md#tooling-roadmap) in the spec lists what comes next: a RELAX NG schema, the reference renderer, a burn-in CLI, player integrations, authoring bridges and muxing tools.
 
 ## Contributing
 
@@ -44,4 +58,4 @@ The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those
 ## Licence
 
 - The specification and other documentation (`spec/`, `README.md`, `CONTRIBUTING.md`) are licensed under [CC BY 4.0](LICENSE-CC-BY-4.0).
-- Code and examples (`scripts/`, `examples/`, and tooling added later) are licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
+- Code and examples (`crates/`, `scripts/`, `examples/`) are licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.

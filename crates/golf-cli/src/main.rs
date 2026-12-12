@@ -1,0 +1,176 @@
+//! `golf`: the command-line tool for GOLF documents.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Arg, ArgAction, Command};
+use golf_core::{Diagnostic, ResourceKind, Severity};
+
+fn cli() -> Command {
+    Command::new("golf")
+        .about("Tools for GOLF, the Graphics Overlaid Layer Format")
+        .version(env!("CARGO_PKG_VERSION"))
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(
+            Command::new("check")
+                .about("Validate GOLF documents and report profile violations")
+                .long_about(
+                    "Validate GOLF documents against the 0.1 draft.\n\n\
+                     Reports malformed structure, invalid time values, unresolved references, \
+                     features outside the declared profile, and fonts or images that are \
+                     missing from disk.\n\n\
+                     Exits with 0 when every file is valid, 1 when any file has an error, \
+                     and 2 when a file cannot be read.",
+                )
+                .arg(
+                    Arg::new("files")
+                        .value_name("FILE")
+                        .help("The .gol or .golx documents to check")
+                        .required(true)
+                        .num_args(1..)
+                        .value_parser(clap::value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("no-resources")
+                        .long("no-resources")
+                        .help("Do not check that fonts and images exist on disk")
+                        .action(ArgAction::SetTrue),
+                )
+                .arg(
+                    Arg::new("quiet")
+                        .short('q')
+                        .long("quiet")
+                        .help("Print errors only: no warnings and no summary")
+                        .action(ArgAction::SetTrue),
+                ),
+        )
+}
+
+fn main() -> ExitCode {
+    let matches = cli().get_matches();
+    match matches.subcommand() {
+        Some(("check", args)) => {
+            let files: Vec<&PathBuf> = args.get_many("files").unwrap_or_default().collect();
+            check(
+                &files,
+                !args.get_flag("no-resources"),
+                args.get_flag("quiet"),
+            )
+        }
+        _ => unreachable!("clap requires a subcommand"),
+    }
+}
+
+/// What checking one file produced.
+enum Outcome {
+    Checked(Vec<Diagnostic>),
+    /// The file could not be read, or is a form this tool does not handle yet.
+    Unreadable(String),
+}
+
+fn check(files: &[&PathBuf], resources: bool, quiet: bool) -> ExitCode {
+    let (mut errors, mut warnings, mut unreadable) = (0usize, 0usize, 0usize);
+    for path in files {
+        match check_file(path, resources) {
+            Outcome::Unreadable(why) => {
+                unreadable += 1;
+                eprintln!("{}: {why}", path.display());
+            }
+            Outcome::Checked(findings) => {
+                for finding in &findings {
+                    match finding.severity {
+                        Severity::Error => errors += 1,
+                        Severity::Warning => warnings += 1,
+                    }
+                    if !quiet || finding.is_error() {
+                        println!("{}:{finding}", path.display());
+                    }
+                }
+            }
+        }
+    }
+    if !quiet {
+        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+        let mut summary = format!(
+            "{} checked: {}, {}",
+            plural(files.len(), "file"),
+            plural(errors, "error"),
+            plural(warnings, "warning")
+        );
+        if unreadable > 0 {
+            summary.push_str(&format!(", {unreadable} unreadable"));
+        }
+        eprintln!("{summary}");
+    }
+    if unreadable > 0 {
+        ExitCode::from(2)
+    } else if errors > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn check_file(path: &Path, resources: bool) -> Outcome {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("golj") => {
+            return Outcome::Unreadable(
+                "the JSON serialisation is not defined yet; only XML (.gol, .golx) can be checked"
+                    .to_string(),
+            )
+        }
+        Some("golz") => {
+            return Outcome::Unreadable(
+                "bundles are not supported yet; unzip it and check the document inside".to_string(),
+            )
+        }
+        _ => {}
+    }
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(e) => return Outcome::Unreadable(format!("cannot read file: {e}")),
+    };
+    let doc = match golf_core::parse(&source) {
+        Ok(doc) => doc,
+        Err(fatal) => return Outcome::Checked(vec![fatal]),
+    };
+    let mut findings = golf_core::check(&doc);
+    if resources {
+        let base = path.parent().unwrap_or(Path::new(""));
+        for resource in doc.resources() {
+            // Paths that are not relative are already reported by the core.
+            if resource.src.contains("://")
+                || resource.src.starts_with("data:")
+                || Path::new(&resource.src).is_absolute()
+            {
+                continue;
+            }
+            if !base.join(&resource.src).is_file() {
+                let kind = match resource.kind {
+                    ResourceKind::Font => "font",
+                    ResourceKind::Image => "image",
+                };
+                findings.push(Diagnostic::error(
+                    "resource",
+                    resource.pos,
+                    format!("the {kind} `{}` does not exist", resource.src),
+                ));
+            }
+        }
+        findings.sort_by_key(|d| d.pos);
+    }
+    Outcome::Checked(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_command_definition_is_consistent() {
+        super::cli().debug_assert();
+    }
+}
