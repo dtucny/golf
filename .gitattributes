@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.gol text linguist-language=XML
 *.golz binary
+*.woff2 binary

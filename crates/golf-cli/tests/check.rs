@@ -40,31 +40,23 @@ const VALID: &str = r#"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core"
 </golf>
 "#;
 
-/// The spec's example is valid, but its fonts are not in the repository, so
-/// `golf check` reports the two missing files.
+/// The spec's example is valid, and the two Inter fonts it names are in
+/// `examples/fonts/`, so `golf check` finds nothing to report.
 #[test]
-fn the_example_reports_its_missing_fonts() {
+fn the_example_passes() {
     let output = golf(&repo_root(), &["check", "examples/workshop-vlog.gol"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stdout(&output),
-        [
-            "examples/workshop-vlog.gol:9:5: error[resource]: the font `fonts/Inter-Regular.woff2` does not exist",
-            "examples/workshop-vlog.gol:10:5: error[resource]: the font `fonts/Inter-Bold.woff2` does not exist",
-        ]
-    );
-    assert_eq!(stderr(&output), "1 file checked: 2 errors, 0 warnings\n");
-}
-
-#[test]
-fn without_the_resource_check_the_example_passes() {
-    let output = golf(
-        &repo_root(),
-        &["check", "--no-resources", "examples/workshop-vlog.gol"],
-    );
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(0), "{:?}", stdout(&output));
     assert!(stdout(&output).is_empty());
     assert_eq!(stderr(&output), "1 file checked: 0 errors, 0 warnings\n");
+}
+
+/// Checked from another directory, the example's fonts are still found,
+/// because they are looked up beside the document.
+#[test]
+fn the_example_passes_from_another_directory() {
+    let example = repo_root().join("examples/workshop-vlog.gol");
+    let output = golf(&scratch("elsewhere"), &["check", example.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{:?}", stdout(&output));
 }
 
 #[test]

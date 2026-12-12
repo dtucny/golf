@@ -32,7 +32,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | Path | Contents |
 | --- | --- |
 | [`spec/`](spec/) | The specification, one file per version |
-| [`examples/`](examples/) | Example `.gol` documents |
+| [`examples/`](examples/) | Example `.gol` documents, with the fonts they use |
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
@@ -59,3 +59,4 @@ The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those
 
 - The specification and other documentation (`spec/`, `README.md`, `CONTRIBUTING.md`) are licensed under [CC BY 4.0](LICENSE-CC-BY-4.0).
 - Code and examples (`crates/`, `scripts/`, `examples/`) are licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
+- The Inter fonts in `examples/fonts/` are by The Inter Project Authors, unmodified from [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1), and licensed under the [SIL Open Font License 1.1](examples/fonts/LICENSE.txt).
