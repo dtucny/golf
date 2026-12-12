@@ -82,6 +82,51 @@
       <s key="lt.role">عملاق لطيف، إلى أن يأخذ أحدهم تفاحته</s>
       <s key="badge">فيلم مفتوح</s>
     </strings>
+    <strings xml:lang="hi">
+      <set ref="body" attr="src" value="fonts/NotoSansDevanagari-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansDevanagari-Bold.subset.ttf"/>
+      <s key="title">बिग बक बनी</s>
+      <s key="subtitle">Blender की ओपन मूवी</s>
+      <s key="lt.name">बिग बक बनी</s>
+      <s key="lt.role">एक सौम्य विशालकाय, जब तक कोई उसका सेब न ले ले</s>
+      <s key="badge">ओपन मूवी</s>
+    </strings>
+    <strings xml:lang="ko">
+      <set ref="body" attr="src" value="fonts/NotoSansKR-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansKR-Bold.subset.ttf"/>
+      <s key="title">빅 벅 버니</s>
+      <s key="subtitle">Blender 오픈 무비</s>
+      <s key="lt.name">빅 벅 버니</s>
+      <s key="lt.role">온순한 거인, 누군가 사과를 빼앗기 전까지는</s>
+      <s key="badge">오픈 무비</s>
+    </strings>
+    <strings xml:lang="uk">
+      <s key="subtitle">Відкритий фільм від Blender</s>
+      <s key="lt.role">Лагідний велетень, доки хтось не забере його яблуко</s>
+      <s key="badge">ВІДКРИТИЙ ФІЛЬМ</s>
+    </strings>
+    <strings xml:lang="he">
+      <set ref="body" attr="src" value="fonts/NotoSansHebrew-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansHebrew-Bold.subset.ttf"/>
+      <set ref="lt-name-text" attr="align" value="right"/>
+      <set ref="lt-name-text" attr="x" value="870"/>
+      <set ref="lt-role-text" attr="align" value="right"/>
+      <set ref="lt-role-text" attr="x" value="870"/>
+      <s key="title">ביג באק באני</s>
+      <s key="subtitle">סרט פתוח של Blender</s>
+      <s key="lt.name">ביג באק באני</s>
+      <s key="lt.role">ענק עדין, עד שמישהו לוקח לו את התפוח</s>
+      <s key="badge">סרט פתוח</s>
+    </strings>
+    <strings xml:lang="th">
+      <set ref="body" attr="src" value="fonts/NotoSansThai-Regular.subset.ttf"/>
+      <set ref="body-bold" attr="src" value="fonts/NotoSansThai-Bold.subset.ttf"/>
+      <s key="title">บิ๊กบั๊กบันนี่</s>
+      <s key="subtitle">ภาพยนตร์เปิดจาก Blender</s>
+      <s key="lt.name">บิ๊กบั๊กบันนี่</s>
+      <s key="lt.role">ยักษ์ใหญ่ใจดี จนกว่าจะมีใครมาเอาแอปเปิลของเขาไป</s>
+      <s key="badge">ภาพยนตร์เปิด</s>
+    </strings>
   </head>
   <body>
     <layer id="title-card" z="10" begin="0.5s" dur="3.5s">

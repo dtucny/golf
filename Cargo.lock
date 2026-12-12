@@ -177,6 +177,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "golf-wasm"
+version = "0.1.0"
+dependencies = [
+ "golf-core",
+ "golf-render",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
