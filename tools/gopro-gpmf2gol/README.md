@@ -11,7 +11,7 @@ A file with no usable GPS still gets g-force and exposure.
 
 ## Use
 
-It needs Python 3.8 or later and nothing else. The script imports [`tools/common/telemetry_overlay.py`](../common/telemetry_overlay.py), so keep the `tools` folder together.
+It needs Python 3.8 or later and nothing else. The script imports modules from [`tools/common/`](../common/), so keep the `tools` folder together.
 
 ```sh
 tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 --info        # what is in the file
@@ -96,7 +96,6 @@ GoPro suggests a dilution of precision under 5 for good data. The default here i
 
 - It reads `GPS5` and `GPS9`, `ACCL`, `ISOE` or `ISOG`, and `SHUT`. The gyroscope, orientation, white balance and scene streams are listed by `--info` but not drawn.
 - It reads one file. A long recording that the camera split into chapters needs one overlay per chapter.
-- The whole file is read into memory.
 - Altitude is in metres and numbers use a decimal point in every language, for the reason given in [dji-srt2gol's limits](../dji-srt2gol/README.md#limits).
 
 ## Licence

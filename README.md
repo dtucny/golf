@@ -39,6 +39,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
 | [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
+| [`tools/dji-djmd2gol/`](tools/dji-djmd2gol/) | The same for DJI's Osmo 360 and Osmo Action cameras |
 | [`demo/`](demo/) | Overlays for two open films and a drone clip, and scripts that build a burned-in versus GOLF comparison |
 | [`scripts/check.sh`](scripts/check.sh) | Checks the examples are well-formed and match the spec; CI runs it on every push |
 
@@ -91,6 +92,8 @@ golf render flight.gol --video DJI_0129.MP4 -o flight-with-telemetry.mp4
 tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 --info
 tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 -o ride.gol --title "Morning ride" --updates 10
 ```
+
+[`tools/dji-djmd2gol/`](tools/dji-djmd2gol/) reads the track DJI's Osmo 360 and Osmo Action cameras embed, with the same options.
 
 ## In the browser
 

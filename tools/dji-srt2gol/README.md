@@ -12,7 +12,7 @@ DJI drones can write a `.SRT` file next to each clip (turn on video captions in 
 
 ## Use
 
-It needs Python 3.8 or later and nothing else. The script imports [`tools/common/telemetry_overlay.py`](../common/telemetry_overlay.py), so keep the `tools` folder together.
+It needs Python 3.8 or later and nothing else. The script imports modules from [`tools/common/`](../common/), so keep the `tools` folder together.
 
 ```sh
 tools/dji-srt2gol/dji-srt2gol.py DJI_0129.SRT -o flight.gol \
