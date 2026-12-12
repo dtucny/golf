@@ -39,6 +39,7 @@ GOLF is an open XML format for timed vector graphics, text and images that a pla
 | [`crates/golf-mpv/`](crates/golf-mpv/) | A plugin for the mpv player that draws a `.gol` file over the video it sits beside |
 | [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
 | [`plugins/vlc/`](plugins/vlc/) | A plugin for VLC 3 that plays a `.gol` file as a subtitle track |
+| [`plugins/ograf/`](plugins/ograf/) | A script that turns a `.gol` file into an OGraf graphic: a title for DaVinci Resolve |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
 | [`tools/gopro-gpmf2gol/`](tools/gopro-gpmf2gol/) | A script that lists the telemetry inside a GoPro video and turns it into an overlay |
@@ -142,6 +143,14 @@ vlc video.mp4 --sub-file=video.gol           # once the plugin is in VLC's plugi
 ```
 
 Its [README](plugins/vlc/README.md) covers building it for Linux and Windows, installing it, and how its timing was checked. It is written in C on [`crates/golf-capi/`](crates/golf-capi/), a C interface to the renderer that other players' plugins can use too.
+
+## In DaVinci Resolve
+
+[`plugins/ograf/`](plugins/ograf/) turns a document into an [OGraf](https://ograf.ebu.io/) graphic, which Resolve lists as a title on the Edit page. The title carries the renderer, the document and its fonts, and draws the same pixels as `golf frame`.
+
+```sh
+python3 plugins/ograf/golf2ograf.py overlay.gol -o Overlay/
+```
 
 ## Contributing
 
