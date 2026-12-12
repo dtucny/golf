@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the comparison that shows what GOLF is for.
 #
-#   demo/build.sh [bbb|tos]        (default: bbb; run demo/fetch.sh first)
+#   demo/build.sh [bbb|tos|narwhal]    (default: bbb; run demo/fetch.sh first)
 #
 # The same clip takes two routes to the viewer, through the same small,
 # heavily compressed encode:
@@ -37,7 +37,8 @@ sample="${1:-bbb}"
 case "$sample" in
   bbb) default_size=1920x1080 ;;
   tos) default_size=1920x800 ;;
-  *) echo "unknown sample '$sample' (expected bbb or tos)" >&2; exit 2 ;;
+  narwhal) default_size=1920x1080 ;;
+  *) echo "unknown sample '$sample' (expected bbb, tos or narwhal)" >&2; exit 2 ;;
 esac
 LOW_HEIGHT="${LOW_HEIGHT:-360}"
 LOW_BITRATE="${LOW_BITRATE:-150k}"
