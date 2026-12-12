@@ -3,19 +3,24 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::str::FromStr;
 
 use golf_core::{
     Diagnostic, Document, Element, ElementKind, Entry, Phase, Rational, ResolvedAnimation, Timeline,
 };
-use tiny_skia::{FillRule, Transform};
+use tiny_skia::{FillRule, Path, Rect, Transform};
 
-use crate::surface::{premultiplied_linear, Surface};
+use crate::colour::ColourSpace;
+use crate::image::Image;
+use crate::surface::{BlendMode, Paint, Surface};
 use crate::svg;
 use crate::text::{self, Align, Font, TextBlock};
 
 /// Why a document could not be rendered.
 #[derive(Debug)]
 pub enum RenderError {
+    /// An image could not be loaded or decoded.
+    Image { src: String, message: String },
     /// The document's timing is invalid; `golf check` reports the details.
     Timing(Diagnostic),
     /// A font could not be read or decoded.
@@ -27,6 +32,7 @@ pub enum RenderError {
 impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            RenderError::Image { src, message } => write!(f, "image `{src}`: {message}"),
             RenderError::Timing(d) => write!(f, "{d}"),
             RenderError::Font { src, message } => write!(f, "font `{src}`: {message}"),
             RenderError::Document(message) => f.write_str(message),
@@ -51,6 +57,9 @@ pub struct SceneOptions {
 pub struct Scene {
     doc: Document,
     fonts: BTreeMap<String, Font>,
+    /// Decoded images by the `src` that names them.
+    images: BTreeMap<String, Image>,
+    space: ColourSpace,
     lang: String,
     width: u32,
     height: u32,
@@ -133,9 +142,30 @@ impl Scene {
             fonts.insert(id.to_string(), Font::load(&bytes).map_err(failed)?);
         }
 
+        let space = ColourSpace::of(&doc);
+        let mut images = BTreeMap::new();
+        let mut sources = Vec::new();
+        for e in doc.defs.iter().chain(&doc.layers) {
+            image_sources(e, &mut sources);
+        }
+        for src in sources {
+            if images.contains_key(&src) {
+                continue;
+            }
+            let failed = |message: String| RenderError::Image {
+                src: src.clone(),
+                message,
+            };
+            let bytes = load(&src).map_err(|e| failed(e.to_string()))?;
+            let image = Image::decode(&bytes, space).map_err(failed)?;
+            images.insert(src, image);
+        }
+
         Ok(Scene {
             doc,
             fonts,
+            images,
+            space,
             lang,
             width: options.width,
             height: options.height,
@@ -163,15 +193,54 @@ impl Scene {
         &self.doc
     }
 
-    /// Features the document uses that this renderer does not draw yet. The
-    /// rest of the document still renders.
-    pub fn unsupported(&self) -> Vec<String> {
-        crate::unsupported::scan(&self.doc)
+    /// The colour space the document declares: what the output of
+    /// [`Scene::render`] must be encoded for, and what a backdrop is in.
+    pub fn colour_space(&self) -> ColourSpace {
+        self.space
+    }
+
+    /// Whether the document uses a blend mode other than `normal`, and so
+    /// must be rendered onto the video with [`Scene::render_onto`] to look
+    /// right. Without one, compositing the result of [`Scene::render`] over
+    /// the video gives the same picture for less work.
+    pub fn needs_backdrop(&self) -> bool {
+        fn blends(e: &Element) -> bool {
+            e.attr("blend").is_some_and(|b| b.trim() != "normal")
+                || e.animations.iter().any(|a| a.attr("attr") == Some("blend"))
+                || e.children.iter().any(blends)
+        }
+        let doc = &self.doc;
+        doc.styles
+            .iter()
+            .chain(&doc.defs)
+            .chain(&doc.layers)
+            .any(blends)
     }
 
     /// Renders the overlay for the frame with this presentation timestamp,
-    /// in seconds of media time.
+    /// in seconds of media time, onto a transparent surface.
+    ///
+    /// Blend modes other than `normal` need to see the video: use
+    /// [`Scene::render_onto`] with the frame as the backdrop for those.
     pub fn render(&self, pts: Rational) -> Result<Surface, RenderError> {
+        let mut target = Surface::new(self.width, self.height);
+        self.render_onto(pts, &mut target)?;
+        Ok(target)
+    }
+
+    /// Renders the overlay for one frame onto `target`, which may already
+    /// hold the video frame (see [`Surface::from_rgb`]) and must be the
+    /// scene's size.
+    pub fn render_onto(&self, pts: Rational, target: &mut Surface) -> Result<(), RenderError> {
+        if (target.width(), target.height()) != (self.width, self.height) {
+            return Err(RenderError::Document(format!(
+                "the target is {}x{}, but the scene is {}x{}",
+                target.width(),
+                target.height(),
+                self.width,
+                self.height
+            )));
+        }
         let timeline = Timeline::build(&self.doc).map_err(RenderError::Timing)?;
         let frame = Frame {
             entries: timeline
@@ -181,11 +250,10 @@ impl Scene {
                 .collect(),
             time: timeline.document_time(pts),
         };
-        let mut target = Surface::new(self.width, self.height);
         for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
-            self.element(&frame, entry.element, self.canvas, &mut target)?;
+            self.element(&frame, entry.element, self.canvas, target)?;
         }
-        Ok(target)
+        Ok(())
     }
 
     /// An attribute's value this frame: the element's own, else its style's,
@@ -216,9 +284,13 @@ impl Scene {
         self.value(frame, e, name)?.trim().parse().ok()
     }
 
-    /// The point a layer's `anchor` names, in canvas units.
+    /// The point an `anchor` names, in canvas units: `region:point`, then
+    /// optionally an offset as two numbers.
     fn anchor(&self, anchor: &str) -> Option<(f32, f32)> {
-        let (region, point) = anchor.split_whitespace().next()?.split_once(':')?;
+        let mut parts = anchor.split([' ', ',']).filter(|p| !p.is_empty());
+        let (region, point) = parts.next()?.split_once(':')?;
+        let mut offset = || parts.next().and_then(|v| v.parse::<f32>().ok());
+        let (dx, dy) = (offset().unwrap_or(0.0), offset().unwrap_or(0.0));
         let (cw, ch) = self.canvas_size;
         let inset = |fraction: f32| {
             let m = (1.0 - fraction) / 2.0;
@@ -245,7 +317,7 @@ impl Scene {
             "bottom-left" | "bottom" | "bottom-right" => y + h,
             _ => return None,
         };
-        Some((px, py))
+        Some((px + dx, py + dy))
     }
 
     fn element(
@@ -270,17 +342,22 @@ impl Scene {
             return Ok(());
         }
 
+        // An anchor moves the element's origin to a point on a region. For
+        // an item inside a layer that point is taken in the coordinates the
+        // item is already in, so anchors add up down the tree.
         let mut ts = parent;
-        if e.kind == ElementKind::Layer {
-            if let Some((x, y)) = e.attr("anchor").and_then(|a| self.anchor(a)) {
-                ts = ts.pre_translate(x, y);
-            }
+        if let Some((x, y)) = self.value(frame, e, "anchor").and_then(|a| self.anchor(&a)) {
+            ts = ts.pre_translate(x, y);
         }
         if let Some(local) = self
             .value(frame, e, "transform")
             .and_then(|t| svg::transform(&t))
         {
-            let origin = e.attr("origin").and_then(|o| {
+            let origin = self.value(frame, e, "origin").and_then(|o| {
+                if o.trim() == "centre" {
+                    let b = self.bounds(frame, e)?;
+                    return Some(((b.left() + b.right()) / 2.0, (b.top() + b.bottom()) / 2.0));
+                }
                 let mut parts = o.split([' ', ',']).filter(|p| !p.is_empty());
                 let x: f32 = parts.next()?.parse().ok()?;
                 let y: f32 = parts.next()?.parse().ok()?;
@@ -298,7 +375,11 @@ impl Scene {
         let filter = self
             .value(frame, e, "filter")
             .and_then(|f| Filter::parse(&f));
-        if opacity >= 1.0 && filter.is_none() {
+        let blend = self
+            .value(frame, e, "blend")
+            .and_then(|b| BlendMode::parse(&b))
+            .unwrap_or(BlendMode::Normal);
+        if opacity >= 1.0 && filter.is_none() && blend == BlendMode::Normal {
             return self.content(frame, e, ts, target);
         }
 
@@ -308,10 +389,10 @@ impl Scene {
         self.content(frame, e, ts, &mut own)?;
         let (sx, sy) = self.canvas.get_scale();
         match filter {
-            None => target.draw(&own, opacity),
+            None => target.blend(&own, opacity, blend),
             Some(Filter::Blur { radius }) => {
                 own.gaussian_blur(radius / 2.0 * sx, radius / 2.0 * sy);
-                target.draw(&own, opacity);
+                target.blend(&own, opacity, blend);
             }
             Some(Filter::Shadow {
                 dx,
@@ -321,11 +402,11 @@ impl Scene {
             }) => {
                 let mut shadow = Surface::new(self.width, self.height);
                 let offset = ((dx * sx).round() as i64, (dy * sy).round() as i64);
-                let tint = premultiplied_linear(colour[0], colour[1], colour[2], colour[3]);
+                let tint = self.space.graphics8(colour);
                 shadow.draw_offset(&own, 1.0, offset.0, offset.1, Some(tint));
                 shadow.gaussian_blur(blur / 2.0 * sx, blur / 2.0 * sy);
                 shadow.draw(&own, 1.0);
-                target.draw(&shadow, opacity);
+                target.blend(&shadow, opacity, blend);
             }
         }
         Ok(())
@@ -348,8 +429,13 @@ impl Scene {
             ElementKind::Text => self.text(frame, e, ts, target)?,
             ElementKind::Svg => {
                 let size = n("width").zip(n("height"));
+                let ctx = svg::Context {
+                    space: self.space,
+                    root: e,
+                    defs: &self.doc.defs,
+                };
                 svg::draw(
-                    e,
+                    &ctx,
                     n("x").unwrap_or(0.0),
                     n("y").unwrap_or(0.0),
                     size,
@@ -357,31 +443,49 @@ impl Scene {
                     target,
                 );
             }
+            ElementKind::Image => {
+                if let Some((image, rect)) = self.image(frame, e) {
+                    // Map the image's pixels onto its rectangle.
+                    let ts = ts.pre_translate(rect.x(), rect.y()).pre_scale(
+                        rect.width() / image.width() as f32,
+                        rect.height() / image.height() as f32,
+                    );
+                    target.draw_image(image, ts, 1.0);
+                }
+            }
             ElementKind::Use => {
-                let def = e
-                    .attr("href")
-                    .and_then(|h| h.strip_prefix('#'))
-                    .and_then(|id| self.doc.defs.iter().find(|d| d.id() == Some(id)));
-                if let Some(def) = def {
+                if let Some(def) = self.definition(e) {
                     let ts = ts.pre_translate(n("x").unwrap_or(0.0), n("y").unwrap_or(0.0));
                     self.element(frame, def, ts, target)?;
                 }
             }
-            // Raster images are not drawn yet; see `Scene::unsupported`.
             _ => {}
         }
         Ok(())
     }
 
-    fn text(
-        &self,
-        frame: &Frame,
-        e: &Element,
-        ts: Transform,
-        target: &mut Surface,
-    ) -> Result<(), RenderError> {
+    /// An `<image>`'s picture and the rectangle it fills. A missing `width`
+    /// or `height` follows from the other and the picture's shape; with
+    /// neither, one image pixel is one canvas unit.
+    fn image(&self, frame: &Frame, e: &Element) -> Option<(&Image, Rect)> {
+        let image = self.images.get(e.attr("src")?)?;
+        let n = |name: &str| self.number(frame, e, name);
+        let (iw, ih) = (image.width() as f32, image.height() as f32);
+        let (w, h) = match (n("width"), n("height")) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, w * ih / iw),
+            (None, Some(h)) => (h * iw / ih, h),
+            (None, None) => (iw, ih),
+        };
+        let rect = Rect::from_xywh(n("x").unwrap_or(0.0), n("y").unwrap_or(0.0), w, h)?;
+        Some((image, rect))
+    }
+
+    /// The outline of a `<text>` this frame, relative to its origin, with
+    /// the id of its font.
+    fn text_path(&self, frame: &Frame, e: &Element) -> Result<Option<Path>, RenderError> {
         let Some(content) = self.doc.text_of(e, &self.lang) else {
-            return Ok(());
+            return Ok(None);
         };
         let missing = |what: &str| {
             RenderError::Document(format!(
@@ -399,10 +503,6 @@ impl Scene {
         let size = self
             .number(frame, e, "size")
             .ok_or_else(|| missing("`size`"))?;
-        let fill = self
-            .value(frame, e, "fill")
-            .and_then(|c| svg::colour(&c))
-            .unwrap_or([0, 0, 0, 255]);
         let block = TextBlock {
             text: content,
             size,
@@ -414,17 +514,107 @@ impl Scene {
             },
             shrink: self.value(frame, e, "fit").as_deref() == Some("shrink"),
         };
-        let path = text::outline(font, &block).map_err(|message| RenderError::Font {
+        text::outline(font, &block).map_err(|message| RenderError::Font {
             src: font_id.clone(),
             message,
-        })?;
-        if let Some(path) = path {
-            let x = self.number(frame, e, "x").unwrap_or(0.0);
-            let y = self.number(frame, e, "y").unwrap_or(0.0);
-            let colour = premultiplied_linear(fill[0], fill[1], fill[2], fill[3]);
-            target.fill_path(&path, ts.pre_translate(x, y), colour, FillRule::Winding);
+        })
+    }
+
+    /// The box around what an element draws, in its own coordinates,
+    /// before its `transform`: what `origin="centre"` pivots on.
+    fn bounds(&self, frame: &Frame, e: &Element) -> Option<Rect> {
+        let n = |name: &str| self.number(frame, e, name).unwrap_or(0.0);
+        match e.kind {
+            ElementKind::Text => {
+                let path = self.text_path(frame, e).ok()??;
+                path.bounds()
+                    .transform(Transform::from_translate(n("x"), n("y")))
+            }
+            ElementKind::Svg => {
+                let size = self
+                    .number(frame, e, "width")
+                    .zip(self.number(frame, e, "height"));
+                let (w, h) = size.or_else(|| {
+                    let vb = svgtypes::ViewBox::from_str(e.attr("viewBox")?).ok()?;
+                    Some((vb.w as f32, vb.h as f32))
+                })?;
+                Rect::from_xywh(n("x"), n("y"), w, h)
+            }
+            ElementKind::Image => self.image(frame, e).map(|(_, rect)| rect),
+            ElementKind::Use => {
+                let def = self.definition(e)?;
+                self.bounds(frame, def)?
+                    .transform(Transform::from_translate(n("x"), n("y")))
+            }
+            ElementKind::Layer | ElementKind::Group => e
+                .children
+                .iter()
+                .filter_map(|child| {
+                    // A child's box as its parent sees it: moved by the
+                    // child's own anchor and transform.
+                    let b = self.bounds(frame, child)?;
+                    let mut ts = Transform::identity();
+                    if let Some((x, y)) = child.attr("anchor").and_then(|a| self.anchor(a)) {
+                        ts = ts.pre_translate(x, y);
+                    }
+                    if let Some(local) = self
+                        .value(frame, child, "transform")
+                        .and_then(|t| svg::transform(&t))
+                    {
+                        ts = ts.pre_concat(local);
+                    }
+                    b.transform(ts)
+                })
+                .reduce(|a, b| {
+                    Rect::from_ltrb(
+                        a.left().min(b.left()),
+                        a.top().min(b.top()),
+                        a.right().max(b.right()),
+                        a.bottom().max(b.bottom()),
+                    )
+                    .unwrap_or(a)
+                }),
+            _ => None,
         }
+    }
+
+    /// The definition a `<use>` refers to.
+    fn definition(&self, e: &Element) -> Option<&Element> {
+        let id = e.attr("href")?.strip_prefix('#')?;
+        self.doc.defs.iter().find(|d| d.id() == Some(id))
+    }
+
+    fn text(
+        &self,
+        frame: &Frame,
+        e: &Element,
+        ts: Transform,
+        target: &mut Surface,
+    ) -> Result<(), RenderError> {
+        let Some(path) = self.text_path(frame, e)? else {
+            return Ok(());
+        };
+        let fill = self
+            .value(frame, e, "fill")
+            .and_then(|c| svg::colour(&c))
+            .unwrap_or([0, 0, 0, 255]);
+        let x = self.number(frame, e, "x").unwrap_or(0.0);
+        let y = self.number(frame, e, "y").unwrap_or(0.0);
+        let paint = Paint::Solid(self.space.graphics8(fill));
+        target.fill_path(&path, ts.pre_translate(x, y), &paint, FillRule::Winding);
         Ok(())
+    }
+}
+
+/// Collects the `src` of every `<image>` under `e`.
+fn image_sources(e: &Element, out: &mut Vec<String>) {
+    if e.kind == ElementKind::Image {
+        if let Some(src) = e.attr("src") {
+            out.push(src.to_string());
+        }
+    }
+    for child in &e.children {
+        image_sources(child, out);
     }
 }
 

@@ -7,7 +7,7 @@ use std::process::{Child, Command as Process, Stdio};
 
 use clap::{Arg, ArgMatches, Command};
 use golf_core::{Document, Rational, TimeValue};
-use golf_render::{Scene, SceneOptions, Surface};
+use golf_render::{ColourSpace, Depth, Encoding, Scene, SceneOptions, Surface};
 
 fn overlay_arg() -> Arg {
     Arg::new("file")
@@ -178,14 +178,61 @@ fn scene(overlay: &Overlay, width: u32, height: u32, args: &ArgMatches) -> Resul
         height,
         lang: args.get_one::<String>("lang").cloned(),
     };
-    let scene = Scene::new(&overlay.doc, &options, &|src| {
+    Scene::new(&overlay.doc, &options, &|src| {
         std::fs::read(overlay.base.join(src))
     })
-    .map_err(|e| e.to_string())?;
-    for feature in scene.unsupported() {
-        eprintln!("golf: warning: not rendered yet: {feature}");
+    .map_err(|e| e.to_string())
+}
+
+/// How frames of a colour space travel to and from ffmpeg.
+struct Pixels {
+    depth: Depth,
+    /// ffmpeg's name for packed RGB at that depth.
+    format: &'static str,
+    /// ffmpeg's names for the space: matrix, primaries, transfer.
+    tags: [&'static str; 3],
+    /// The Y'CbCr format to encode.
+    encoded: &'static str,
+}
+
+fn pixels(space: ColourSpace) -> Pixels {
+    let wide = |transfer| Pixels {
+        depth: Depth::Sixteen,
+        format: "rgb48le",
+        tags: ["bt2020nc", "bt2020", transfer],
+        encoded: "yuv420p10le",
+    };
+    match space.encoding {
+        Encoding::Srgb | Encoding::Rec709 => Pixels {
+            depth: Depth::Eight,
+            format: "rgb24",
+            tags: ["bt709", "bt709", "bt709"],
+            encoded: "yuv420p",
+        },
+        Encoding::Rec2020 => wide("bt2020-10"),
+        Encoding::Rec2020Pq => wide("smpte2084"),
+        Encoding::Rec2020Hlg => wide("arib-std-b67"),
     }
-    Ok(scene)
+}
+
+/// Warns when the video's transfer characteristic is not the one the
+/// overlay's colour space expects. The frames are composited as they are.
+fn check_transfer(video: &Path, info: &VideoInfo, space: ColourSpace) {
+    let expected = pixels(space).tags[2];
+    let matches = match info.transfer.as_deref() {
+        // Untagged video is taken to be what the overlay expects.
+        None | Some("unknown") => true,
+        Some(actual) if space.is_hdr() => actual == expected,
+        // The SDR curves are close enough to composite on one another.
+        Some(actual) => !matches!(actual, "smpte2084" | "arib-std-b67"),
+    };
+    if !matches {
+        eprintln!(
+            "golf: warning: {} has the transfer `{}`, but the overlay's colourSpace expects `{expected}`; colours will be wrong",
+            video.display(),
+            info.transfer.as_deref().unwrap_or("unknown"),
+        );
+    }
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
@@ -206,12 +253,14 @@ struct VideoInfo {
     /// Frames per second, as a ratio.
     rate: Rational,
     frames: Option<u64>,
+    /// ffmpeg's name for the transfer characteristic, when tagged.
+    transfer: Option<String>,
 }
 
 fn probe(video: &Path) -> Result<VideoInfo, String> {
     let output = Process::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
-        .arg("stream=width,height,r_frame_rate,nb_frames")
+        .arg("stream=width,height,r_frame_rate,nb_frames,color_transfer")
         .args(["-of", "default=noprint_wrappers=1"])
         .arg(video)
         .output()
@@ -248,6 +297,7 @@ fn probe(video: &Path) -> Result<VideoInfo, String> {
         height,
         rate,
         frames: field("nb_frames").and_then(|v| v.parse().ok()),
+        transfer: field("color_transfer").map(str::to_string),
     })
 }
 
@@ -267,19 +317,36 @@ fn wait(mut child: Child, what: &str) -> Result<(), String> {
     }
 }
 
+/// Writes a PNG from samples as the renderer produces them: 16-bit ones
+/// little-endian. Only sRGB output is tagged; PNGs in other spaces carry no
+/// colour information and need a viewer told what they are.
 fn write_png(
     path: &Path,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     colour: png::ColorType,
+    space: ColourSpace,
+    depth: Depth,
     data: &[u8],
 ) -> Result<(), String> {
     let failed = |e: String| format!("{}: {e}", path.display());
     let file = std::fs::File::create(path).map_err(|e| failed(e.to_string()))?;
     let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
     encoder.set_color(colour);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    if space.encoding == Encoding::Srgb {
+        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    }
+    let big_endian: Vec<u8>;
+    let data = match depth {
+        Depth::Eight => {
+            encoder.set_depth(png::BitDepth::Eight);
+            data
+        }
+        Depth::Sixteen => {
+            encoder.set_depth(png::BitDepth::Sixteen);
+            big_endian = data.chunks_exact(2).flat_map(|s| [s[1], s[0]]).collect();
+            &big_endian
+        }
+    };
     let mut writer = encoder.write_header().map_err(|e| failed(e.to_string()))?;
     writer
         .write_image_data(data)
@@ -321,31 +388,53 @@ pub fn frame(args: &ArgMatches) -> Result<(), String> {
     };
 
     let scene = scene(&overlay, width, height, args)?;
-    let surface = scene.render(pts).map_err(|e| e.to_string())?;
+    let space = scene.colour_space();
+    let Pixels { depth, .. } = pixels(space);
+    let size = (width, height);
 
-    if let Some(video) = video {
-        let mut frame = grab_frame(video, pts, width, height, args)?;
-        surface.composite_over_rgb8(&mut frame);
-        write_png(output, width, height, png::ColorType::Rgb, &frame)
+    let backdrop = if let Some(video) = video {
+        check_transfer(video, &probe(video)?, space);
+        Some(grab_frame(video, pts, width, height, space, args)?)
     } else if let Some(background) = args.get_one::<String>("background") {
-        let c = parse_colour(background)?;
-        let mut frame: Vec<u8> = c[..3]
-            .iter()
-            .copied()
-            .cycle()
-            .take(width as usize * height as usize * 3)
-            .collect();
-        surface.composite_over_rgb8(&mut frame);
-        write_png(output, width, height, png::ColorType::Rgb, &frame)
+        let c = space.graphics8(parse_colour(background)?);
+        let mut pixel = vec![0u8; 3 * depth.bytes()];
+        let mut one = Surface::from_rgb(1, 1, &pixel, space, depth);
+        one.fill([c[0], c[1], c[2], 1.0]);
+        one.write_rgb(&mut pixel, space, depth);
+        Some(pixel.repeat(width as usize * height as usize))
     } else {
-        write_png(
-            output,
-            width,
-            height,
-            png::ColorType::Rgba,
-            &surface.to_rgba8(),
-        )
+        None
+    };
+    match backdrop {
+        Some(mut frame) => {
+            composite(&scene, pts, &mut frame)?;
+            write_png(output, size, png::ColorType::Rgb, space, depth, &frame)
+        }
+        None => {
+            let surface = scene.render(pts).map_err(|e| e.to_string())?;
+            let data = surface.to_rgba(space, depth);
+            write_png(output, size, png::ColorType::Rgba, space, depth, &data)
+        }
     }
+}
+
+/// Draws the overlay for the frame at `pts` over `frame`, packed RGB in the
+/// scene's colour space.
+fn composite(scene: &Scene, pts: Rational, frame: &mut [u8]) -> Result<(), String> {
+    let space = scene.colour_space();
+    let Pixels { depth, .. } = pixels(space);
+    if scene.needs_backdrop() {
+        // Blend modes must see the video: render onto the frame itself.
+        let mut surface = Surface::from_rgb(scene.width(), scene.height(), frame, space, depth);
+        scene
+            .render_onto(pts, &mut surface)
+            .map_err(|e| e.to_string())?;
+        surface.write_rgb(frame, space, depth);
+    } else {
+        let surface = scene.render(pts).map_err(|e| e.to_string())?;
+        surface.composite_over_rgb(frame, space, depth);
+    }
+    Ok(())
 }
 
 fn parse_colour(text: &str) -> Result<[u8; 4], String> {
@@ -361,22 +450,24 @@ fn parse_colour(text: &str) -> Result<[u8; 4], String> {
 }
 
 /// Decodes the frame of `video` shown at `pts`, scaled to the output size,
-/// as 8-bit RGB.
+/// as packed RGB at the depth the colour space travels in.
 fn grab_frame(
     video: &Path,
     pts: Rational,
     width: u32,
     height: u32,
+    space: ColourSpace,
     args: &ArgMatches,
 ) -> Result<Vec<u8>, String> {
+    let Pixels { depth, format, .. } = pixels(space);
     let output = Process::new("ffmpeg")
         .args(["-v", "error", "-ss", &format!("{:.6}", pts.to_f64()), "-i"])
         .arg(video)
         .args(["-frames:v", "1", "-vf", &scale_filter(width, height, args)])
-        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .args(["-f", "rawvideo", "-pix_fmt", format, "-"])
         .output()
         .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
-    let expected = width as usize * height as usize * 3;
+    let expected = width as usize * height as usize * 3 * depth.bytes();
     if !output.status.success() || output.stdout.len() != expected {
         return Err(format!(
             "ffmpeg could not decode a frame of {} at {:.3} s: {}",
@@ -404,13 +495,28 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
         ));
     }
     let scene = scene(&overlay, width, height, args)?;
+    let space = scene.colour_space();
+    check_transfer(video, &info, space);
+    let Pixels {
+        depth,
+        format,
+        tags: [matrix, primaries, transfer],
+        encoded,
+    } = pixels(space);
+    // x264 is the default, but wide-gamut and HDR output need a 10-bit
+    // encoder: use x265 for those unless a codec was asked for.
+    let codec_given = args.value_source("codec") == Some(clap::parser::ValueSource::CommandLine);
+    let codec = match (codec_given, depth) {
+        (false, Depth::Sixteen) => "libx265",
+        _ => args.get_one::<String>("codec").expect("default").as_str(),
+    };
     let rate = format!("{}/{}", info.rate.numer(), info.rate.denom());
 
     let mut decoder = Process::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(video)
         .args(["-map", "0:v:0", "-vf", &scale_filter(width, height, args)])
-        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .args(["-f", "rawvideo", "-pix_fmt", format, "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
@@ -418,7 +524,7 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
 
     let mut encode = Process::new("ffmpeg");
     encode
-        .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
+        .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", format])
         .args([
             "-s",
             &format!("{width}x{height}"),
@@ -430,21 +536,21 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
         ])
         .arg(video)
         .args(["-map", "0:v", "-map", "1:a?", "-c:a", "copy"])
-        // Convert to video-range BT.709 Y'CbCr explicitly and say so in the
-        // file; ffmpeg would otherwise use BT.601 and leave it untagged.
+        // Convert to video-range Y'CbCr with the space's own matrix and say
+        // so in the file; ffmpeg would otherwise use BT.601 and leave it
+        // untagged.
         .args([
             "-vf",
-            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+            &format!(
+                "scale=out_color_matrix={}:out_range=tv,format={encoded},\
+                 setparams=colorspace={matrix}:color_primaries={primaries}:\
+                 color_trc={transfer}:range=tv",
+                if matrix == "bt709" { "bt709" } else { "bt2020" }
+            ),
         ])
-        .args([
-            "-colorspace",
-            "bt709",
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-        ])
-        .args(["-c:v", args.get_one::<String>("codec").expect("default")])
+        .args(["-colorspace", matrix, "-color_primaries", primaries])
+        .args(["-color_trc", transfer])
+        .args(["-c:v", codec])
         .args([
             "-preset",
             args.get_one::<String>("preset").expect("default"),
@@ -461,7 +567,7 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
 
     let mut frames_in = decoder.stdout.take().expect("piped");
     let mut frames_out = BufWriter::new(encoder.stdin.take().expect("piped"));
-    let mut frame = vec![0u8; width as usize * height as usize * 3];
+    let mut frame = vec![0u8; width as usize * height as usize * 3 * depth.bytes()];
     let frame_time = Rational::ONE
         .checked_div(info.rate)
         .expect("rate is positive");
@@ -473,11 +579,9 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
             Err(e) => break Err(format!("reading decoded video: {e}")),
         }
         let pts = frame_time * Rational::new(count.into(), 1).expect("non-zero");
-        let surface: Surface = match scene.render(pts) {
-            Ok(surface) => surface,
-            Err(e) => break Err(e.to_string()),
-        };
-        surface.composite_over_rgb8(&mut frame);
+        if let Err(e) = composite(&scene, pts, &mut frame) {
+            break Err(e);
+        }
         if let Err(e) = frames_out.write_all(&frame) {
             break Err(format!("writing to the encoder: {e}"));
         }

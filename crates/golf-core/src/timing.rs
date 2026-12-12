@@ -159,6 +159,29 @@ pub struct ResolvedAnimation<'a> {
     /// The points the animation passes through, in time order. An `<animate>`
     /// has two: its `from` and its `to`.
     pub points: Vec<Point<'a>>,
+    /// How many times the animation plays, from its `repeat` attribute.
+    pub repeat: Repeat,
+}
+
+/// How many times an animation plays. Each repetition starts where the last
+/// one ended, and the final value holds after the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    /// A whole number of plays; `1` is an animation without `repeat`.
+    Count(u32),
+    /// `repeat="indefinite"`: for as long as the element is active.
+    Indefinite,
+}
+
+impl Repeat {
+    /// Parses a `repeat` attribute: a whole number of at least 1, or
+    /// `indefinite`.
+    pub fn parse(s: &str) -> Option<Repeat> {
+        match s.trim() {
+            "indefinite" => Some(Repeat::Indefinite),
+            n => n.parse().ok().filter(|n| *n >= 1).map(Repeat::Count),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,8 +220,20 @@ impl<'a> ResolvedAnimation<'a> {
         if t < first.time {
             return Phase::Before;
         }
+        let mut t = t;
         if t >= last.time {
-            return Phase::After;
+            let span = last.time - first.time;
+            let played = (t - first.time)
+                .checked_div(span)
+                .map_or(i128::MAX, Rational::floor);
+            let more = match self.repeat {
+                Repeat::Indefinite => true,
+                Repeat::Count(count) => played < i128::from(count),
+            };
+            let Some(played) = Rational::new(played, 1).filter(|_| more) else {
+                return Phase::After;
+            };
+            t = t - span * played;
         }
         let segment = self.points.partition_point(|p| p.time <= t) - 1;
         let (a, b) = (&self.points[segment], &self.points[segment + 1]);
@@ -296,7 +331,20 @@ pub(crate) fn resolve_animation<'a>(
             points
         }
     };
+    let repeat = match animation.attr("repeat") {
+        None => Repeat::Count(1),
+        Some(text) => Repeat::parse(text).ok_or_else(|| {
+            Diagnostic::error(
+                "animation",
+                pos,
+                format!(
+                    "`repeat` is `{text}`; expected a whole number of at least 1, or `indefinite`"
+                ),
+            )
+        })?,
+    };
     Ok(ResolvedAnimation {
+        repeat,
         source: animation,
         attr,
         points,

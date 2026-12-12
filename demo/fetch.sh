@@ -36,7 +36,7 @@ clip() { # name source start duration
   # the result as BT.709: the sources carry no colour tags.
   ffmpeg -v error -stats -y -ss "$3" -t "$4" -i "media/src/$2" \
     -map 0:v:0 -map 0:a:0 -c:v libx264 -preset medium -crf 12 -pix_fmt yuv420p \
-    -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+    -vf setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv \
     -c:a aac -b:a 160k -movflags +faststart "$out"
 }
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use golf_core::Rational;
-use golf_render::{Bounds, Scene, SceneOptions, Surface};
+use golf_render::{Bounds, ColourSpace, Depth, Scene, SceneOptions, Surface};
 
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
@@ -109,7 +109,7 @@ fn output_scales_with_the_display_not_the_canvas() {
 
 #[test]
 fn a_language_changes_the_text() {
-    let default = at(&scene(1920, 1080, None), 3).to_rgba8();
+    let default = at(&scene(1920, 1080, None), 3).to_rgba(ColourSpace::SRGB, Depth::Eight);
     let other_lang = {
         let source = std::fs::read_to_string(examples().join("workshop-vlog.gol")).unwrap();
         let doc = golf_core::parse(&source).unwrap();
@@ -119,7 +119,8 @@ fn a_language_changes_the_text() {
             .find(|l| Some(l.as_str()) != doc.lang())
             .expect("the example has a second language")
     };
-    let other = at(&scene(1920, 1080, Some(&other_lang)), 3).to_rgba8();
+    let other =
+        at(&scene(1920, 1080, Some(&other_lang)), 3).to_rgba(ColourSpace::SRGB, Depth::Eight);
     assert_ne!(default, other);
 }
 
@@ -131,9 +132,4 @@ fn a_portrait_display_selects_the_portrait_variant() {
     assert!(portrait.variant().is_some());
     let b = dirty(&at(&portrait, 8));
     assert!(b.x1 <= 1080 && b.y1 <= 1920);
-}
-
-#[test]
-fn the_example_uses_nothing_the_renderer_lacks() {
-    assert_eq!(scene(1920, 1080, None).unsupported(), Vec::<String>::new());
 }

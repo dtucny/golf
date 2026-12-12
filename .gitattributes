@@ -2,3 +2,5 @@
 *.gol text linguist-language=XML
 *.golz binary
 *.woff2 binary
+*.png binary
+*.jpg binary

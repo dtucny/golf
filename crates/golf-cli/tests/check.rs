@@ -204,3 +204,29 @@ fn frame_rejects_a_bad_time() {
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("--time"), "{}", stderr(&output));
 }
+
+#[test]
+fn frame_renders_the_showcase_over_a_colour() {
+    let dir = scratch("frame-showcase");
+    let out = dir.join("still.png");
+    let output = golf(
+        &repo_root(),
+        &[
+            "frame",
+            "examples/showcase.gol",
+            "-t",
+            "1s",
+            "--size",
+            "480x270",
+            "--background",
+            "#336699",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    let bytes = std::fs::read(&out).unwrap();
+    // IHDR: 480x270, 8 bits, colour type 2 (RGB).
+    assert_eq!(&bytes[16..26], &[0, 0, 1, 224, 0, 0, 1, 14, 8, 2]);
+}

@@ -382,3 +382,73 @@ fn findings_carry_a_line_and_column() {
     assert_eq!(found[0].pos.map(|p| (p.line, p.col)), Some((4, 1)));
     assert_eq!(found[0].to_string().split(": ").next(), Some("4:1"));
 }
+
+#[test]
+fn repeat_plays_an_animation_again() {
+    use golf_core::{Phase, Rational, Timeline};
+    let doc = golf_core::parse(
+        r#"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core">
+  <head><canvas width="100" height="100"/></head>
+  <body><layer begin="1s" dur="20s"><text id="t">Hi
+    <animate attr="opacity" from="0" to="1" dur="2s" repeat="3"/>
+    <animate attr="x" from="0" to="1" dur="2s" repeat="indefinite"/>
+  </text></layer></body>
+</golf>"#,
+    )
+    .unwrap();
+    assert!(golf_core::check(&doc).iter().all(|d| !d.is_error()));
+    let timeline = Timeline::build(&doc).unwrap();
+    let entry = timeline
+        .entries()
+        .iter()
+        .find(|e| e.element.id() == Some("t"))
+        .unwrap();
+    let linear = |index: usize, seconds: i64| match entry.animations[index]
+        .phase(Rational::from_int(seconds))
+    {
+        Phase::Active { linear, .. } => Some(linear.to_f64()),
+        Phase::After => None,
+        Phase::Before => panic!("already begun"),
+    };
+    // Begins at 1 s; plays over 1-3, 3-5 and 5-7 s, then holds.
+    assert_eq!(linear(0, 2), Some(0.5));
+    assert_eq!(linear(0, 3), Some(0.0));
+    assert_eq!(linear(0, 6), Some(0.5));
+    assert_eq!(linear(0, 7), None);
+    assert_eq!(linear(1, 18), Some(0.5));
+
+    let bad = golf_core::parse(
+        r#"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core">
+  <head><canvas width="100" height="100"/></head>
+  <body><layer begin="0s" dur="2s"><text>Hi
+    <animate attr="opacity" from="0" to="1" dur="1s" repeat="0"/>
+  </text></layer></body>
+</golf>"#,
+    )
+    .unwrap();
+    assert!(golf_core::check(&bad).iter().any(|d| d.is_error()));
+}
+
+#[test]
+fn an_anchor_offset_is_two_numbers() {
+    let doc = |anchor: &str| {
+        golf_core::parse(&format!(
+            r#"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core">
+  <head><canvas width="100" height="100"/></head>
+  <body><layer begin="0s" dur="2s" anchor="{anchor}"><text>Hi</text></layer></body>
+</golf>"#
+        ))
+        .unwrap()
+    };
+    let errors = |anchor: &str| {
+        golf_core::check(&doc(anchor))
+            .iter()
+            .filter(|d| d.is_error())
+            .count()
+    };
+    assert_eq!(errors("title-safe:top-left"), 0);
+    assert_eq!(errors("title-safe:top-left 40 -10"), 0);
+    assert_eq!(errors("title-safe:top-left 40,-10"), 0);
+    assert_eq!(errors("title-safe:top-left 40"), 1);
+    assert_eq!(errors("title-safe:top-left left 10"), 1);
+}

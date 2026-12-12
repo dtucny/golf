@@ -1,8 +1,10 @@
-//! Fonts and text layout: decoding font files, shaping with rustybuzz,
-//! breaking lines by UAX #14, and turning glyphs into outlines.
+//! Fonts and text layout: decoding font files, ordering mixed-direction
+//! text by the Unicode Bidirectional Algorithm (UAX #9), shaping with
+//! rustybuzz, breaking lines by UAX #14, and turning glyphs into outlines.
 
 use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder};
 use tiny_skia::{Path, PathBuilder};
+use unicode_bidi::{BidiInfo, Direction, Level};
 use unicode_linebreak::{linebreaks, BreakOpportunity};
 
 /// A font, held as an OpenType (sfnt) file in memory.
@@ -53,45 +55,69 @@ struct Line {
     advance: i32,
 }
 
-fn shape(face: &rustybuzz::Face, text: &str) -> Line {
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
-    buffer.push_str(text);
-    buffer.guess_segment_properties();
-    let shaped = rustybuzz::shape(face, &[], buffer);
-    let mut pen = 0;
-    let mut glyphs = Vec::with_capacity(shaped.len());
-    for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-        glyphs.push((
-            GlyphId(info.glyph_id as u16),
-            pen + pos.x_offset,
-            pos.y_offset,
-        ));
-        pen += pos.x_advance;
+/// The paragraph direction of a block of text: that of its first strongly
+/// directional character, left to right when it has none.
+fn base_level(text: &str) -> Level {
+    match unicode_bidi::get_base_direction(text) {
+        Direction::Rtl => Level::rtl(),
+        _ => Level::ltr(),
     }
-    Line {
-        glyphs,
-        advance: pen,
+}
+
+/// Shapes one line. Its runs of each direction are shaped separately and
+/// laid out in visual order, left to right.
+fn shape(face: &rustybuzz::Face, text: &str, base: Level) -> Line {
+    let mut line = Line {
+        glyphs: Vec::new(),
+        advance: 0,
+    };
+    let bidi = BidiInfo::new(text, Some(base));
+    for paragraph in &bidi.paragraphs {
+        let (levels, runs) = bidi.visual_runs(paragraph, paragraph.range.clone());
+        for run in runs {
+            let mut buffer = rustybuzz::UnicodeBuffer::new();
+            buffer.push_str(&text[run.clone()]);
+            buffer.set_direction(if levels[run.start].is_rtl() {
+                rustybuzz::Direction::RightToLeft
+            } else {
+                rustybuzz::Direction::LeftToRight
+            });
+            buffer.guess_segment_properties();
+            // A right-to-left run comes back in visual order already.
+            let shaped = rustybuzz::shape(face, &[], buffer);
+            for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                line.glyphs.push((
+                    GlyphId(info.glyph_id as u16),
+                    line.advance + pos.x_offset,
+                    pos.y_offset,
+                ));
+                line.advance += pos.x_advance;
+            }
+        }
     }
+    line
 }
 
 /// Breaks text into lines no wider than `max` font units, at the
 /// opportunities UAX #14 allows. A single word wider than `max` overflows.
 fn wrap(face: &rustybuzz::Face, text: &str, max: Option<f32>) -> Vec<Line> {
+    let base = base_level(text);
+    let shape = |text: &str| shape(face, text, base);
     let mut lines = Vec::new();
     let mut start = 0;
     // The furthest allowed break that still fits on the current line.
     let mut fits: Option<usize> = None;
     for (index, opportunity) in linebreaks(text) {
-        let candidate = shape(face, text[start..index].trim_end());
+        let candidate = shape(text[start..index].trim_end());
         let too_wide = max.is_some_and(|max| candidate.advance as f32 > max);
         if too_wide {
             if let Some(end) = fits.take() {
-                lines.push(shape(face, text[start..end].trim_end()));
+                lines.push(shape(text[start..end].trim_end()));
                 start = end;
             }
         }
         if opportunity == BreakOpportunity::Mandatory {
-            lines.push(shape(face, text[start..index].trim_end()));
+            lines.push(shape(text[start..index].trim_end()));
             start = index;
             fits = None;
         } else {
@@ -99,7 +125,7 @@ fn wrap(face: &rustybuzz::Face, text: &str, max: Option<f32>) -> Vec<Line> {
         }
     }
     if start < text.len() {
-        lines.push(shape(face, text[start..].trim_end()));
+        lines.push(shape(text[start..].trim_end()));
     }
     lines
 }
@@ -315,5 +341,26 @@ mod tests {
             },
         );
         assert_eq!(roomy, natural);
+    }
+
+    #[test]
+    fn mixed_direction_text_is_laid_out_in_visual_order() {
+        let font = inter();
+        let face = font.face().unwrap();
+        let ids = |line: &Line| line.glyphs.iter().map(|g| g.0).collect::<Vec<_>>();
+        let latin = ids(&shape(&face, "abc", Level::ltr()));
+        // Hebrew first makes the paragraph right to left: the Latin word,
+        // though later in the text, is drawn at the left.
+        let text = "\u{5d0}\u{5d1} abc";
+        assert_eq!(base_level(text), Level::rtl());
+        let mixed = shape(&face, text, base_level(text));
+        assert_eq!(ids(&mixed)[..3], latin[..]);
+        let xs: Vec<i32> = mixed.glyphs.iter().map(|g| g.1).collect();
+        assert!(xs.windows(2).all(|w| w[0] <= w[1]), "{xs:?}");
+        // The same characters, Latin first, keep the Latin word at the left
+        // too, with the Hebrew run reversed after it.
+        let ltr = shape(&face, "abc \u{5d0}\u{5d1}", Level::ltr());
+        assert_eq!(ids(&ltr)[..3], latin[..]);
+        assert_eq!(ltr.advance, mixed.advance);
     }
 }
