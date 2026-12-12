@@ -22,6 +22,7 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p golf-cli -- check examples/*.gol demo/*.gol
       - run: cargo build --locked -p golf-wasm --target wasm32-unknown-unknown --profile wasm
+      - run: python3 plugins/ograf/golf2ograf.py examples/workshop-vlog.gol -o "$RUNNER_TEMP/ograf" && node --check "$RUNNER_TEMP"/ograf/*.js
   vlc:
     runs-on: ubuntu-latest
     steps:
