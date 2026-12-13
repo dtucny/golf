@@ -264,3 +264,47 @@ fn the_showcase_example_renders() {
     let b = scene.render(Rational::ONE).unwrap().dirty().unwrap();
     assert!(b.x1 - b.x0 > 800 && b.y1 - b.y0 > 300, "{b:?}");
 }
+
+#[test]
+fn a_track_moves_an_item_a_sample_a_frame() {
+    let square = |animation: &str| {
+        document(
+            r#"frameRate="10""#,
+            "",
+            &format!(
+                r##"<svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration">
+                    <rect x="0" y="0" width="20" height="20" fill="#FFFFFF"/>{animation}</svg>"##
+            ),
+        )
+    };
+    let tracked = square(r#"<track begin="1s" values="0,0 40,0 40,60 80,60"/>"#);
+    let alpha = |tenths: i128, x: u32, y: u32| {
+        render_at(&tracked, Rational::new(tenths, 10).unwrap()).pixel(x, y)[3]
+    };
+    // Before the track begins the square is where it was drawn.
+    assert!(close(alpha(5, 10, 10), 1.0));
+    // On each frame it is at that frame's sample.
+    assert!(close(alpha(11, 50, 10), 1.0));
+    assert!(close(alpha(11, 10, 10), 0.0));
+    assert!(close(alpha(12, 50, 70), 1.0));
+    // After the last sample it stays there.
+    assert!(close(alpha(13, 90, 70), 1.0));
+    assert!(close(alpha(90, 90, 70), 1.0));
+
+    // Between two frames it is on the straight line between their samples,
+    // exactly as the same points written as keyframes.
+    let keyed = square(
+        r#"<keyframes attr="transform">
+             <k t="10f" value="translate(0, 0)"/><k t="11f" value="translate(40, 0)"/>
+             <k t="12f" value="translate(40, 60)"/><k t="13f" value="translate(80, 60)"/>
+           </keyframes>"#,
+    );
+    let time = Rational::new(21, 20).unwrap();
+    let (a, b) = (render_at(&tracked, time), render_at(&keyed, time));
+    assert!(close(a.pixel(30, 10)[3], 1.0));
+    for y in 0..100 {
+        for x in 0..100 {
+            assert_eq!(a.pixel(x, y), b.pixel(x, y), "at {x},{y}");
+        }
+    }
+}

@@ -891,10 +891,15 @@ impl Filter {
 fn sample(animation: &ResolvedAnimation, time: Rational, base: Option<&str>) -> Option<String> {
     match animation.phase(time) {
         Phase::Before => None,
-        Phase::After => animation.points.last()?.value.map(str::to_string),
+        Phase::After => animation
+            .points
+            .last()?
+            .value
+            .as_deref()
+            .map(str::to_string),
         Phase::Active { segment, eased, .. } => {
-            let from = animation.points[segment].value.or(base)?;
-            let to = animation.points[segment + 1].value?;
+            let from = animation.points[segment].value.as_deref().or(base)?;
+            let to = animation.points[segment + 1].value.as_deref()?;
             Some(interpolate(from, to, eased))
         }
     }
