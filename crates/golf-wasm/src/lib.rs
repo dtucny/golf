@@ -9,13 +9,17 @@
 //! [`Prepare::Missing`] and the path of a font or image the document names;
 //! the page fetches it, hands it over with [`Player::add_resource`] and
 //! tries again.
+//!
+//! Links are the page's to follow. [`Player::links`] says where they are on
+//! a frame and where each leads, and [`Player::hover`] says which one the
+//! viewer is pointing at, so that it is drawn with its `hoverStyle`.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 
-use golf_core::{Document, Rational};
-use golf_render::{Scene, SceneOptions, Surface};
+use golf_core::{Document, Link, Rational, Timeline};
+use golf_render::{LinkArea, Scene, SceneOptions, Surface};
 
 /// Why a scene could not be prepared.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,6 +28,25 @@ pub enum Prepare {
     Missing(String),
     /// Nothing the page can fix by fetching.
     Failed(String),
+}
+
+/// Where following a link takes the viewer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A web address to open.
+    Address(String),
+    /// A time to seek the video to, in seconds of media time.
+    Time(Rational),
+}
+
+/// A link a viewer can follow on a frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerLink {
+    /// What to call it for a viewer who cannot see it.
+    pub label: Option<String>,
+    /// The corners of its area in output pixels, in order round its edge.
+    pub corners: [(f32, f32); 4],
+    pub target: Target,
 }
 
 /// One document, its resources, and the scene for the current size and
@@ -43,7 +66,11 @@ pub struct Player {
     /// The rectangle of the last frame that has anything in it:
     /// `[x0, y0, x1, y1]`, all zero when the frame is empty.
     dirty: [u32; 4],
-    /// Text for the page: an error message, a missing path, the languages.
+    /// The links [`Player::links`] last found, for [`Player::hover`] to
+    /// pick one of.
+    links: Vec<LinkArea>,
+    /// Text for the page: an error message, a missing path, the languages,
+    /// the links.
     text: String,
 }
 
@@ -116,6 +143,7 @@ impl Player {
                 self.drawn = None;
                 self.pixels.clear();
                 self.dirty = [0; 4];
+                self.links.clear();
                 Ok(())
             }
             Err(e) => Err(match missing.into_inner() {
@@ -148,6 +176,46 @@ impl Player {
         };
         self.drawn = Some(key);
         Ok(true)
+    }
+
+    /// The links a viewer can follow on the frame at `num / den` seconds, in
+    /// paint order: where two overlap, the later one is on top. Links that
+    /// lead nowhere are left out.
+    pub fn links(&mut self, num: i128, den: i128) -> Result<Vec<PlayerLink>, String> {
+        let Some(scene) = &self.scene else {
+            return Err("no scene is prepared".into());
+        };
+        let pts = Rational::new(num, den).ok_or("the time is not a number")?;
+        let timeline = Timeline::build(scene.document()).map_err(|e| e.to_string())?;
+        self.links.clear();
+        let mut out = Vec::new();
+        for area in scene.links(pts).map_err(|e| e.to_string())? {
+            let target = match Link::parse(&area.link) {
+                Ok(Link::Web(address)) => Target::Address(address.to_string()),
+                Ok(link) => match timeline.link_pts(&link) {
+                    Some(time) => Target::Time(time),
+                    None => continue,
+                },
+                Err(_) => continue,
+            };
+            out.push(PlayerLink {
+                label: area.label.clone(),
+                corners: area.corners,
+                target,
+            });
+            self.links.push(area);
+        }
+        Ok(out)
+    }
+
+    /// Says which link the viewer is pointing at or has the focus on, by its
+    /// place in what [`Player::links`] last returned, or `None` for no
+    /// link. That link is drawn with its `hoverStyle` from the next
+    /// [`Player::render`] on.
+    pub fn hover(&mut self, index: Option<usize>) {
+        if let Some(scene) = &self.scene {
+            scene.hover(index.and_then(|i| self.links.get(i)));
+        }
     }
 
     /// The last frame drawn: `width * height * 4` bytes of straight-alpha
@@ -321,6 +389,94 @@ pub unsafe extern "C" fn golf_render(player: *mut Player, num: f64, den: u32) ->
             0
         }
     }
+}
+
+/// Writes `text` as a JSON string.
+fn json_string(text: &str, out: &mut String) {
+    use std::fmt::Write;
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// The links as JSON: an array of objects, each with `label` (a string or
+/// null), `corners` (eight numbers: x then y for each corner) and either
+/// `address` (a string) or `time` (seconds, a number).
+pub fn links_json(links: &[PlayerLink]) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("[");
+    for (i, link) in links.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        match &link.label {
+            Some(label) => json_string(label, &mut out),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"corners\":[");
+        for (n, (x, y)) in link.corners.iter().enumerate() {
+            let _ = write!(out, "{}{x},{y}", if n > 0 { "," } else { "" });
+        }
+        match &link.target {
+            Target::Address(address) => {
+                out.push_str("],\"address\":");
+                json_string(address, &mut out);
+            }
+            Target::Time(time) => {
+                let _ = write!(out, "],\"time\":{}", time.to_f64());
+            }
+        }
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
+/// Puts the links on the frame at `num / den` seconds in the text, as
+/// [`links_json`] writes them. The numerator is a float, as for
+/// [`golf_render`]. Returns 1 for success and 0 for failure.
+///
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_links(player: *mut Player, num: f64, den: u32) -> i32 {
+    let player = &mut *player;
+    let result = if num.is_finite() && num.fract() == 0.0 && num.abs() < 9.0e15 {
+        player.links(num as i128, den.into())
+    } else {
+        Err("the time is not a whole number of ticks".to_string())
+    };
+    match result {
+        Ok(links) => {
+            player.text = links_json(&links);
+            1
+        }
+        Err(message) => {
+            player.text = message;
+            0
+        }
+    }
+}
+
+/// Says which of the links [`golf_links`] last listed the viewer is
+/// pointing at or has the focus on, counting from 0, or -1 for none.
+///
+/// # Safety
+/// `player` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn golf_hover(player: *mut Player, index: i32) {
+    let player = &mut *player;
+    player.hover(usize::try_from(index).ok());
 }
 
 /// Where the last frame's pixels are. Valid until the next call that

@@ -126,6 +126,14 @@ await player.setLanguage("ja"); // the video carries on
 
 The player fetches the fonts and images a document names, relative to the document. Blend modes other than `normal` are drawn as `normal` for now, because they need the video's pixels.
 
+It follows links. Over each link on screen the player keeps an invisible `<a>`, in a layer it adds after the canvas, so the browser provides the pointer, the keyboard focus with its ring, and the accessibility tree. A link to a time or an element seeks the video; a web address opens in a new tab. The link under the pointer or with the focus is drawn with its `hoverStyle`. The canvas's parent must be positioned for the layer to sit over the canvas. `new GolfPlayer(renderer, video, canvas, { links: false })` turns links off, and an `onLink` option is asked before each link is followed and can refuse it:
+
+```js
+const player = new GolfPlayer(renderer, video, canvas, {
+  onLink: ({ label, address, time }) => address === undefined || confirm(`Open ${address}?`),
+});
+```
+
 The renderer keeps work from frame to frame: text outlines, the drawing of any element that has not changed, and nothing at all is drawn while the picture stands still. On the two demo overlays a frame averages 1 to 3 ms in the browser on a canvas up to 2560 by 1440, with the slowest (a title and its shadow, drawn once) around 50 ms. `cargo run --release -p golf-render --example bench -- FILE WxH` times a document natively, frame by frame.
 
 ## In mpv
