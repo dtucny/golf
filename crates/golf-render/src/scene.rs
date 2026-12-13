@@ -919,12 +919,15 @@ impl Scene {
         //
         // - an element with an opacity, a filter or a blend mode, which
         //   apply to it as a whole. A title fading in is set and filtered
-        //   once, not once a frame;
+        //   twice, not once a frame;
         // - any other layer or item that came out the same two frames
         //   running, so that the parts of a picture that stand still cost
         //   almost nothing while another part moves.
         let id = std::ptr::from_ref(e);
         let key = self.content_key(frame, e, ts);
+        // Whether the element came out the same last frame: only then is
+        // its drawing worth the copy that keeping it takes.
+        let mut settled = false;
         if !frosts {
             let mut cache = self.cache.borrow_mut();
             let now = cache.frame;
@@ -935,7 +938,8 @@ impl Scene {
                 }
                 return Ok(());
             }
-            if plain && cache.settled.insert(id, key) != Some(key) {
+            settled = cache.settled.insert(id, key) == Some(key);
+            if plain && !settled {
                 drop(cache);
                 return self.content(frame, e, ts, target, under);
             }
@@ -956,17 +960,13 @@ impl Scene {
                     drawn.gaussian_blur((radius / 2.0 * sx) as f32, (radius / 2.0 * sy) as f32);
                 }
                 Filter::Shadow { dx, dy, blur, .. } => {
-                    let mut under = self.scratch();
                     let offset = ((dx * sx).round() as i64, (dy * sy).round() as i64);
-                    under.draw_shadow(
-                        &drawn,
+                    drawn.shadow_under(
                         offset,
                         tint,
                         (blur / 2.0 * sx) as f32,
                         (blur / 2.0 * sy) as f32,
                     );
-                    under.draw(&drawn, 1.0);
-                    self.recycle(std::mem::replace(&mut drawn, under));
                 }
                 Filter::Backdrop { radius, .. } => {
                     let mut glass = self.scratch();
@@ -980,16 +980,17 @@ impl Scene {
                     self.recycle(std::mem::replace(&mut drawn, glass));
                 }
                 Filter::Outline { width, .. } => {
-                    let mut under = self.scratch();
-                    under.draw_outline(&drawn, (width * sx) as f32, (width * sy) as f32, tint);
-                    under.draw(&drawn, 1.0);
-                    self.recycle(std::mem::replace(&mut drawn, under));
+                    drawn.outline_under((width * sx) as f32, (width * sy) as f32, tint);
                 }
             }
         }
-        target.blend(&drawn, opacity, blend);
-        if !frosts {
+        if settled {
             self.keep(id, key, &drawn);
+        }
+        if opacity >= 1.0 && blend == BlendMode::Normal {
+            target.take(&mut drawn);
+        } else {
+            target.blend(&drawn, opacity, blend);
         }
         self.recycle(drawn);
         Ok(())
