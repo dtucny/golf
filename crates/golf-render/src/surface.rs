@@ -47,6 +47,9 @@ pub struct Surface {
     px: Vec<[f32; 4]>,
     /// The smallest rectangle known to contain every non-transparent pixel.
     dirty: Option<Bounds>,
+    /// True for a surface made from a video frame: there is a picture here
+    /// under whatever is drawn.
+    picture: bool,
 }
 
 /// How wide a frame's samples are.
@@ -203,6 +206,7 @@ impl Surface {
             height,
             px: vec![[0.0; 4]; width as usize * height as usize],
             dirty: None,
+            picture: false,
         }
     }
 
@@ -530,6 +534,71 @@ impl Surface {
         self.mark(out);
     }
 
+    /// Whether this surface was made from a video frame.
+    pub fn holds_picture(&self) -> bool {
+        self.picture
+    }
+
+    /// Draws frosted glass on this surface, which must be empty and the same
+    /// size: within the shape of `stencil`, the picture in `under` blurred,
+    /// with the premultiplied colour `tint` over it.
+    ///
+    /// Beyond the edge of the frame the picture's edge repeats, so that the
+    /// blur does not darken towards it. When `under` holds no picture there
+    /// is nothing to blur, and the result is the tint alone.
+    pub(crate) fn draw_backdrop(
+        &mut self,
+        under: &Surface,
+        stencil: &Surface,
+        sigma_x: f32,
+        sigma_y: f32,
+        tint: [f32; 4],
+    ) {
+        debug_assert_eq!((self.width, self.height), (stencil.width, stencil.height));
+        debug_assert_eq!((self.width, self.height), (under.width, under.height));
+        debug_assert!(self.dirty.is_none());
+        let Some(b) = stencil.dirty else { return };
+        let (bw, bh) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
+        let stride = self.width as usize;
+
+        // The picture under the shape, with room around it for the blur.
+        let (bx, by) = (Blur::new(sigma_x), Blur::new(sigma_y));
+        let (rx, ry) = (bx.reach(), by.reach());
+        let w = bw + 2 * rx;
+        let mut plane = Vec::new();
+        if under.picture {
+            let h = bh + 2 * ry;
+            plane.reserve_exact(w * h);
+            let across = |x: usize| (b.x0 as usize + x).saturating_sub(rx).min(stride - 1);
+            for y in 0..h {
+                let from = (b.y0 as usize + y)
+                    .saturating_sub(ry)
+                    .min(self.height as usize - 1);
+                let row = &under.px[from * stride..(from + 1) * stride];
+                plane.extend((0..w).map(|x| row[across(x)]));
+            }
+            blur_plane(&mut plane, w, h, &bx, &by);
+        }
+
+        let clear = 1.0 - tint[3];
+        for y in 0..bh {
+            let at = (b.y0 as usize + y) * stride + b.x0 as usize;
+            for x in 0..bw {
+                let a = stencil.px[at + x][3];
+                if a <= 0.0 {
+                    continue;
+                }
+                let base = if plane.is_empty() {
+                    [0.0; 4]
+                } else {
+                    plane[(y + ry) * w + x + rx]
+                };
+                self.px[at + x] = std::array::from_fn(|c| (base[c] * clear + tint[c]) * a);
+            }
+        }
+        self.mark(b);
+    }
+
     /// Composites `src` onto this surface with a blend mode, scaled by
     /// `opacity`. Both must be the same size.
     pub(crate) fn blend(&mut self, src: &Surface, opacity: f32, mode: BlendMode) {
@@ -750,8 +819,8 @@ impl Surface {
     }
 
     /// An opaque surface holding a frame encoded for `space`, three samples
-    /// per pixel: a backdrop to render onto, so that blend modes see the
-    /// video. Nothing counts as drawn yet.
+    /// per pixel: a backdrop to render onto, so that blend modes and the
+    /// `backdrop` filter see the video. Nothing counts as drawn yet.
     pub fn from_rgb(
         width: u32,
         height: u32,
@@ -777,6 +846,7 @@ impl Surface {
             height,
             px,
             dirty: None,
+            picture: true,
         }
     }
 

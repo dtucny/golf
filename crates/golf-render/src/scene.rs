@@ -266,14 +266,16 @@ impl Scene {
         self.space
     }
 
-    /// Whether the document uses a blend mode other than `normal`, and so
-    /// must be rendered onto the video with [`Scene::render_onto`] to look
-    /// right. Without one, compositing the result of [`Scene::render`] over
-    /// the video gives the same picture for less work.
+    /// Whether the document uses a blend mode other than `normal` or the
+    /// `backdrop` filter, and so must be rendered onto the video with
+    /// [`Scene::render_onto`] to look right. Without either, compositing the
+    /// result of [`Scene::render`] over the video gives the same picture for
+    /// less work.
     pub fn needs_backdrop(&self) -> bool {
         fn blends(e: &Element) -> bool {
             e.attr("blend").is_some_and(|b| b.trim() != "normal")
                 || e.animations.iter().any(|a| a.attr("attr") == Some("blend"))
+                || names_backdrop(e)
                 || e.children.iter().any(blends)
         }
         let doc = &self.doc;
@@ -312,7 +314,7 @@ impl Scene {
         let frame = Frame::new(&timeline, pts);
         self.cache.borrow_mut().frame += 1;
         for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
-            self.element(&frame, entry.element, self.canvas, target)?;
+            self.element(&frame, entry.element, self.canvas, target, None)?;
         }
         Ok(())
     }
@@ -330,6 +332,19 @@ impl Scene {
             || e.animations.iter().any(|a| a.attr("attr") == Some("blend"))
             || (e.kind == ElementKind::Use && self.definition(e).is_some_and(|d| self.mixes(d)))
             || e.children.iter().any(|child| self.mixes(child))
+    }
+
+    /// Whether anything in an element has the `backdrop` filter, which reads
+    /// the picture under it. What such an element draws depends on the
+    /// video, so it is drawn afresh every frame and never kept.
+    fn frosts(&self, e: &Element) -> bool {
+        let style = e
+            .attr("style")
+            .and_then(|id| self.doc.styles.iter().find(|s| s.id() == Some(id)));
+        names_backdrop(e)
+            || style.is_some_and(names_backdrop)
+            || (e.kind == ElementKind::Use && self.definition(e).is_some_and(|d| self.frosts(d)))
+            || e.children.iter().any(|child| self.frosts(child))
     }
 
     /// A number that is the same for two timestamps only if their frames
@@ -470,6 +485,9 @@ impl Scene {
         e: &Element,
         parent: Transform,
         target: &mut Surface,
+        // What is under the element, when that is not `target`: the surface
+        // the group this element is part of will be composited onto.
+        under: Option<&Surface>,
     ) -> Result<(), RenderError> {
         // Elements reached through <use> are not on the timeline: they are
         // always visible while the <use> is.
@@ -525,7 +543,9 @@ impl Scene {
                 list.into_iter()
                     .map(|filter| {
                         let tint = match &filter {
-                            Filter::Shadow { colour, .. } | Filter::Outline { colour, .. } => {
+                            Filter::Shadow { colour, .. }
+                            | Filter::Outline { colour, .. }
+                            | Filter::Backdrop { colour, .. } => {
                                 self.space.graphics8(svg::colour(colour)?)
                             }
                             Filter::Blur { .. } => [0.0; 4],
@@ -545,8 +565,9 @@ impl Scene {
         // drawn anywhere else first.
         let plain = opacity >= 1.0 && filters.is_empty() && blend == BlendMode::Normal;
         let timed = frame.entries.contains_key(&std::ptr::from_ref(e));
-        if plain && (!timed || self.mixes(e)) {
-            return self.content(frame, e, ts, target);
+        let frosts = self.frosts(e);
+        if plain && (!timed || frosts || self.mixes(e)) {
+            return self.content(frame, e, ts, target, under);
         }
 
         // The rest are drawn on a surface of their own first, and that
@@ -560,7 +581,7 @@ impl Scene {
         //   almost nothing while another part moves.
         let id = std::ptr::from_ref(e);
         let key = self.content_key(frame, e, ts);
-        {
+        if !frosts {
             let mut cache = self.cache.borrow_mut();
             let now = cache.frame;
             if let Some(kept) = cache.composites.get_mut(&id).filter(|c| c.key == key) {
@@ -572,12 +593,14 @@ impl Scene {
             }
             if plain && cache.settled.insert(id, key) != Some(key) {
                 drop(cache);
-                return self.content(frame, e, ts, target);
+                return self.content(frame, e, ts, target, under);
             }
         }
 
+        // Drawn apart, the element and what is inside it are over whatever
+        // the element as a whole will be composited onto.
         let mut own = self.scratch();
-        self.content(frame, e, ts, &mut own)?;
+        self.content(frame, e, ts, &mut own, Some(under.unwrap_or(target)))?;
         let (sx, sy) = self.canvas.get_scale();
         // Each filter works on the picture the one before it left.
         let mut drawn = own;
@@ -600,6 +623,17 @@ impl Scene {
                     under.draw(&drawn, 1.0);
                     self.recycle(std::mem::replace(&mut drawn, under));
                 }
+                Filter::Backdrop { radius, .. } => {
+                    let mut glass = self.scratch();
+                    glass.draw_backdrop(
+                        under.unwrap_or(target),
+                        &drawn,
+                        (radius / 2.0 * sx) as f32,
+                        (radius / 2.0 * sy) as f32,
+                        tint,
+                    );
+                    self.recycle(std::mem::replace(&mut drawn, glass));
+                }
                 Filter::Outline { width, .. } => {
                     let mut under = self.scratch();
                     under.draw_outline(&drawn, (width * sx) as f32, (width * sy) as f32, tint);
@@ -609,7 +643,9 @@ impl Scene {
             }
         }
         target.blend(&drawn, opacity, blend);
-        self.keep(id, key, &drawn);
+        if !frosts {
+            self.keep(id, key, &drawn);
+        }
         self.recycle(drawn);
         Ok(())
     }
@@ -653,12 +689,13 @@ impl Scene {
         e: &Element,
         ts: Transform,
         target: &mut Surface,
+        under: Option<&Surface>,
     ) -> Result<(), RenderError> {
         let n = |name: &str| self.number(frame, e, name);
         match e.kind {
             ElementKind::Layer | ElementKind::Group => {
                 for child in &e.children {
-                    self.element(frame, child, ts, target)?;
+                    self.element(frame, child, ts, target, under)?;
                 }
             }
             ElementKind::Text => self.text(frame, e, ts, target)?,
@@ -692,7 +729,7 @@ impl Scene {
             ElementKind::Use => {
                 if let Some(def) = self.definition(e) {
                     let ts = ts.pre_translate(n("x").unwrap_or(0.0), n("y").unwrap_or(0.0));
-                    self.element(frame, def, ts, target)?;
+                    self.element(frame, def, ts, target, under)?;
                 }
             }
             _ => {}
@@ -873,6 +910,21 @@ fn image_sources(e: &Element, out: &mut Vec<String>) {
     for child in &e.children {
         image_sources(child, out);
     }
+}
+
+/// Whether an element's own `filter`, as written or as animated, has the
+/// `backdrop` filter in it.
+fn names_backdrop(e: &Element) -> bool {
+    let has = |value: Option<&str>| value.is_some_and(|v| v.contains("backdrop("));
+    has(e.attr("filter"))
+        || e.animations
+            .iter()
+            .filter(|a| a.attr("attr") == Some("filter"))
+            .any(|a| {
+                has(a.attr("from"))
+                    || has(a.attr("to"))
+                    || a.keys.iter().any(|k| has(k.attr("value")))
+            })
 }
 
 /// The animated value of an attribute, or `None` while the animation has not

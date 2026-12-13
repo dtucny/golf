@@ -70,12 +70,13 @@ golf frame examples/workshop-vlog.gol -t 00:00:08:00 -o still.png
 golf render overlay.gol --video low-res.mp4 --size 1920x1080 -o out.mp4
 ```
 
-The renderer draws every visual feature of the three profiles in the draft: text (shaped, wrapped, aligned, shrunk to fit, with mixed left-to-right and right-to-left runs), PNG and JPEG images, inline SVG with gradients, dashed strokes, clip paths and masks, `<use>`, groups, opacity, transforms, animations, keyframes and tracks with `repeat`, the `shadow`, `outline` and `blur` filters, singly or in a list, blend modes, regions, anchors, aspect variants and string tables. It composites in linear light, in the document's `colourSpace`: for `rec2020`, `rec2020-pq` and `rec2020-hlg` documents `golf render` works on 16-bit frames and writes tagged 10-bit HEVC, and `golf frame` writes 16-bit PNGs. [`examples/showcase.gol`](examples/showcase.gol) exercises most of it.
+The renderer draws every visual feature of the three profiles in the draft: text (shaped, wrapped, aligned, shrunk to fit, with mixed left-to-right and right-to-left runs), PNG and JPEG images, inline SVG with gradients, dashed strokes, clip paths and masks, `<use>`, groups, opacity, transforms, animations, keyframes and tracks with `repeat`, the `shadow`, `outline`, `blur` and `backdrop` filters, singly or in a list, blend modes, regions, anchors, aspect variants and string tables. It composites in linear light, in the document's `colourSpace`: for `rec2020`, `rec2020-pq` and `rec2020-hlg` documents `golf render` works on 16-bit frames and writes tagged 10-bit HEVC, and `golf frame` writes 16-bit PNGs. [`examples/showcase.gol`](examples/showcase.gol) exercises most of it.
 
 It is not a conformance reference yet:
 
 - Anti-aliasing comes from tiny-skia's supersampled coverage, not the analytic coverage the draft asks for.
 - A shadow's offset is rounded to whole output pixels.
+- The `backdrop` filter blurs the video only where the renderer is given it: in `golf frame` and `golf render` with `--video`. The mpv, VLC and web players draw the overlay on a plane of its own and show the filter's fallback, a tinted plate.
 - The video must already be in the overlay's colour space; `golf` warns when its transfer characteristic differs, and does not convert it.
 - Where the draft is silent, the renderer picks a reading and documents it in the code: an anchor offset is two numbers after `region:point`; `repeat` is a whole number or `indefinite`; gradient stops are interpolated as encoded values; how colours map into each `colourSpace` is described in [`colour.rs`](crates/golf-render/src/colour.rs).
 

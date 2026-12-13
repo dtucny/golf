@@ -568,3 +568,27 @@ fn filters_never_need_a_profile_but_warn_of_their_fallback() {
         "a blur of 40",
     );
 }
+
+#[test]
+fn a_backdrop_warns_below_the_full_profile() {
+    let plate = r##"<layer><image src="a.png" alt="a" filter="backdrop(20, #1E293B99)"/></layer>"##;
+    for profile in ["core", "vector"] {
+        let root = format!(r#"profile="{profile}""#);
+        let found = findings(&root, "", plate);
+        only(
+            &found,
+            "filter-fallback",
+            "a `backdrop` with a blur of 20 is more than a",
+        );
+        assert!(
+            found[0]
+                .message
+                .ends_with("draws the colour and leaves what is under it sharp"),
+            "{found:#?}"
+        );
+    }
+    assert_eq!(findings(r#"profile="full""#, "", plate), []);
+    // With no blur it is a colour in a shape, which every player draws.
+    let flat = r##"<layer><image src="a.png" alt="a" filter="backdrop(0, #1E293B99)"/></layer>"##;
+    assert_eq!(findings(CORE, "", flat), []);
+}

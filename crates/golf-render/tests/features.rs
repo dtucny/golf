@@ -372,3 +372,112 @@ fn a_wide_blur_is_close_to_the_gaussian() {
         assert!((got - want).abs() < 0.02, "at {x}: {got} against {want}");
     }
 }
+
+/// A frame of vertical stripes four pixels wide, black and white.
+fn stripes() -> Vec<u8> {
+    (0..100 * 100)
+        .flat_map(|i| [if (i % 100) / 4 % 2 == 0 { 0u8 } else { 255 }; 3])
+        .collect()
+}
+
+fn plate(attrs: &str) -> String {
+    document(
+        "",
+        "",
+        &format!(
+            r##"<svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration"
+                 {attrs}><rect x="0" y="40" width="100" height="40" fill="#FFFFFF"/></svg>"##
+        ),
+    )
+}
+
+/// Renders over a frame, as a player that can read the video does.
+fn over(source: &str, frame: &[u8]) -> Vec<u8> {
+    let scene = scene(source);
+    assert!(scene.needs_backdrop());
+    let space = scene.colour_space();
+    let mut target = Surface::from_rgb(100, 100, frame, space, Depth::Eight);
+    assert!(target.holds_picture());
+    scene.render_onto(Rational::ZERO, &mut target).unwrap();
+    let mut out = frame.to_vec();
+    target.write_rgb(&mut out, space, Depth::Eight);
+    out
+}
+
+fn red_at(frame: &[u8], x: usize, y: usize) -> u8 {
+    frame[(y * 100 + x) * 3]
+}
+
+#[test]
+fn a_backdrop_blurs_the_video_under_the_shape() {
+    let frame = stripes();
+    let out = over(&plate(r##"filter="backdrop(24, #00000000)""##), &frame);
+    // Outside the shape the stripes are untouched.
+    assert_eq!((red_at(&out, 1, 20), red_at(&out, 5, 20)), (0, 255));
+    // Inside, they have run together into one grey. Half black and half
+    // white in linear light is a light grey once encoded.
+    let inside: Vec<u8> = (35..65).map(|x| red_at(&out, x, 60)).collect();
+    let (low, high) = (inside.iter().min().unwrap(), inside.iter().max().unwrap());
+    assert!(high - low < 6, "{low} to {high}");
+    assert!((175..=200).contains(low), "{low}");
+    // Beyond the edge of the frame the picture's edge repeats. Both edges
+    // here are black stripes, so the glass is darker there, but nowhere near
+    // as dark as it would be with nothing beyond the edge.
+    for x in [0, 99] {
+        let edge = red_at(&out, x, 60);
+        assert!(edge > 110 && edge < *low, "{edge} at {x}");
+    }
+
+    // The colour goes over the blurred picture: half black over it.
+    let tinted = over(&plate(r##"filter="backdrop(24, #00000080)""##), &frame);
+    let (plain, dark) = (red_at(&out, 50, 60), red_at(&tinted, 50, 60));
+    assert!(dark < plain - 30 && dark > 100, "{plain} then {dark}");
+
+    // With no blur the picture is left as it was.
+    let sharp = over(&plate(r##"filter="backdrop(0, #00000000)""##), &frame);
+    assert_eq!(sharp, frame);
+}
+
+#[test]
+fn a_backdrop_fades_with_its_group() {
+    // The plate is inside a group at half opacity. What the group is over is
+    // the video, so the glass is half way between sharp and blurred.
+    let frame = stripes();
+    let source = document(
+        "",
+        "",
+        r##"<group opacity="0.5"><svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100"
+              role="decoration" filter="backdrop(24, #00000000)">
+              <rect x="0" y="40" width="100" height="40" fill="#FFFFFF"/></svg></group>"##,
+    );
+    let half = over(&source, &frame);
+    let full = over(&plate(r##"filter="backdrop(24, #00000000)""##), &frame);
+    let (black, white) = (red_at(&half, 49, 60), red_at(&half, 53, 60));
+    assert_eq!((red_at(&frame, 49, 60), red_at(&frame, 53, 60)), (0, 255));
+    let grey = red_at(&full, 49, 60);
+    assert!(black > 60 && black < grey - 20, "{black} under {grey}");
+    assert!(white < 255 && white > grey + 20, "{white} over {grey}");
+}
+
+#[test]
+fn without_a_picture_a_backdrop_is_its_colour() {
+    // A player that draws the overlay on a plane of its own has nothing to
+    // blur: the fallback is the colour in the shape, and what the overlay
+    // drew underneath stays sharp.
+    let source = document(
+        "",
+        "",
+        r##"<svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration">
+              <rect x="0" y="0" width="10" height="100" fill="#FFFFFF"/></svg>
+            <svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration"
+              filter="backdrop(24, #FF000080)"><rect x="0" y="40" width="100" height="40" fill="#FFFFFF"/></svg>"##,
+    );
+    let overlay = render(&source);
+    assert!(!overlay.holds_picture());
+    let glass = overlay.pixel(50, 60);
+    assert!(close(glass[3], 0.5) && close(glass[0], 0.5) && close(glass[1], 0.0));
+    assert!(close(overlay.pixel(50, 20)[3], 0.0));
+    // The white bar under the plate is still sharp: full at 9, absent at 11.
+    assert!(close(overlay.pixel(9, 60)[3], 1.0));
+    assert!(close(overlay.pixel(11, 60)[3], 0.5));
+}
