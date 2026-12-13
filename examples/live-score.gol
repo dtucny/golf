@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A template for a live match: sent once, then changed by updates.
+     live-score-updates.xml is a recording of the updates one match sent. -->
+<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core"
+      frameRate="25" xml:lang="en">
+  <head>
+    <meta name="title" content="Live score template"/>
+    <canvas width="1920" height="1080" fit="contain">
+      <region id="top-left" x="96" y="64" width="700" height="80"/>
+      <region id="lower-band" x="96" y="860" width="1728" height="160"/>
+    </canvas>
+    <font id="body" family="Inter" weight="400" src="fonts/Inter-Regular.woff2"/>
+    <font id="body-bold" family="Inter" weight="700" src="fonts/Inter-Bold.woff2"/>
+    <style id="team" font="body-bold" size="40" fill="#FFFFFF"
+           box="#1E293BE6" boxPadding="14 20"/>
+    <style id="score" font="body-bold" size="40" fill="#0F172A"
+           box="#F59E0B" boxPadding="14 20"/>
+    <style id="period" font="body" size="32" fill="#D8DEE9"
+           box="#1E293BE6" boxPadding="18 20"/>
+    <style id="lt-name" font="body-bold" size="56" fill="#FFFFFF"
+           box="#1E293BE6" boxPadding="16 28"/>
+    <style id="lt-note" font="body" size="36" fill="#0F172A"
+           box="#F59E0B" boxPadding="10 28"/>
+    <!-- Every key an update sets has a starting value here. -->
+    <strings xml:lang="en">
+      <s key="home">HOME</s>
+      <s key="away">AWAY</s>
+      <s key="home-score">0</s>
+      <s key="away-score">0</s>
+      <s key="period">First half</s>
+      <s key="lt-name"></s>
+      <s key="lt-note"></s>
+    </strings>
+    <strings xml:lang="fil">
+      <s key="period">Unang hati</s>
+    </strings>
+  </head>
+  <body>
+    <!-- On from the start: the score in the corner. -->
+    <layer id="bug" z="10" anchor="top-left:top-left">
+      <text id="t-home" key="home" style="team" x="0" y="0"/>
+      <text id="t-home-score" key="home-score" style="score" x="190" y="0"/>
+      <text id="t-away-score" key="away-score" style="score" x="264" y="0"/>
+      <text id="t-away" key="away" style="team" x="338" y="0"/>
+      <text id="t-period" key="period" style="period" x="520" y="0"/>
+    </layer>
+
+    <!-- Waits until an update brings it on: who scored. -->
+    <layer id="lower" z="20" begin="indefinite" anchor="lower-band:top-left">
+      <text id="t-lt-name" key="lt-name" style="lt-name" x="0" y="0"/>
+      <text id="t-lt-note" key="lt-note" style="lt-note" x="0" y="96"/>
+      <animate attr="opacity" from="0" to="1" dur="10f" ease="out"/>
+      <animate attr="transform" from="translate(-80, 0)" to="translate(0, 0)"
+               dur="10f" ease="out"/>
+      <animate id="lower-out" attr="opacity" to="0" begin="indefinite"
+               dur="10f" ease="in"/>
+    </layer>
+  </body>
+</golf>

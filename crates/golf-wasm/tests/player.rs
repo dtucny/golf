@@ -221,3 +221,53 @@ fn lists_links_and_draws_the_one_pointed_at() {
 
     assert_eq!(player.links(16, 1).unwrap(), []);
 }
+
+#[test]
+fn takes_live_updates_and_keeps_them_through_a_new_size() {
+    let source = std::fs::read_to_string(examples().join("live-score.gol")).unwrap();
+    let mut player = Player::new();
+    player.open(&source).unwrap();
+    prepare(&mut player, None);
+
+    assert!(player.render(1, 1).unwrap());
+    let before = player.pixels().to_vec();
+    let [_, _, _, bottom] = player.dirty();
+    assert!(bottom < 180, "only the score is on screen");
+
+    // An update a page pushes while the frame at 2 s is on screen: the JSON
+    // form, with no time of its own.
+    let goal = r#"{ "element": "update", "namespace": "urn:x-golf:0.1", "children": [
+        { "element": "s", "attrs": { "key": "home-score" }, "text": "1" },
+        { "element": "s", "attrs": { "key": "lt-name" }, "text": "Ana Cruz" },
+        { "element": "set", "attrs": { "ref": "lower", "attr": "begin", "value": "now" } } ] }"#;
+    player.update(goal, 2, 1).unwrap();
+
+    // Earlier frames are as they were; later ones have the lower third.
+    assert!(!player.render(1, 1).unwrap());
+    assert!(player.render(3, 1).unwrap());
+    let [_, _, _, bottom] = player.dirty();
+    assert!(bottom > 250, "the lower third is on screen");
+    let after = player.pixels().to_vec();
+    assert_ne!(after, before);
+
+    // A refused update says why and changes nothing.
+    let bad = r#"<update xmlns="urn:x-golf:0.1"><set ref="nobody" attr="x" value="1"/></update>"#;
+    let error = player.update(bad, 3, 1).unwrap_err();
+    assert!(error.contains("matches no element"), "{error}");
+    assert!(!player.render(3, 1).unwrap());
+
+    // A new scene, as a resize or a change of language makes, still has it.
+    prepare(&mut player, None);
+    assert!(player.render(3, 1).unwrap());
+    assert_eq!(player.pixels(), after);
+    prepare(&mut player, Some("fil"));
+    assert!(player.render(3, 1).unwrap());
+    assert_ne!(player.pixels(), after, "the period is in Filipino");
+
+    // Opening a document forgets the updates for the last one.
+    player.open(&source).unwrap();
+    prepare(&mut player, None);
+    player.render(3, 1).unwrap();
+    let [_, _, _, bottom] = player.dirty();
+    assert!(bottom < 180);
+}

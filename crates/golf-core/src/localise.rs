@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::model::{Document, Element, SetOverride, StringTable, Variant};
+use crate::model::{Attrs, Document, Element, SetOverride, StringTable, Variant};
 
 /// A `<set>` that could not be applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,13 +55,15 @@ impl Document {
     }
 
     /// Looks a key up for a language, falling back to the document's default
-    /// language (the root `xml:lang`) when that table lacks the key.
+    /// language (the root `xml:lang`) when that table lacks the key, and then
+    /// to what a live update set for every language.
     pub fn string(&self, key: &str, lang: &str) -> Option<&str> {
         [Some(lang), self.lang()]
             .into_iter()
             .flatten()
             .filter_map(|l| self.string_table(l))
             .find_map(|t| t.entries.get(key))
+            .or_else(|| self.shared.get(key))
             .map(String::as_str)
     }
 
@@ -111,25 +113,27 @@ impl Document {
             else {
                 return Err(OverrideError::Incomplete);
             };
-            let element = self
+            let attrs = self
                 .override_target_mut(target)
                 .ok_or_else(|| OverrideError::UnknownTarget(target.clone()))?;
-            element.attrs.insert(attr.clone(), value.clone());
+            attrs.insert(attr.clone(), value.clone());
         }
         Ok(())
     }
 
-    /// True when `<set ref>` can address this name: an element id, or
-    /// `canvas` for the canvas itself.
+    /// True when `<set ref>` can address this name: the id of an element or
+    /// of an animation, or `canvas` for the canvas itself.
     pub fn has_override_target(&self, target: &str) -> bool {
-        self.element(target).is_some() || (target == "canvas" && self.canvas.is_some())
+        self.element(target).is_some()
+            || self.animation(target).is_some()
+            || (target == "canvas" && self.canvas.is_some())
     }
 
-    fn override_target_mut(&mut self, target: &str) -> Option<&mut Element> {
-        if self.element(target).is_some() {
-            self.element_mut(target)
+    pub(crate) fn override_target_mut(&mut self, target: &str) -> Option<&mut Attrs> {
+        if self.element(target).is_some() || self.animation(target).is_some() {
+            self.attrs_mut(target)
         } else if target == "canvas" {
-            self.canvas.as_mut()
+            self.canvas.as_mut().map(|c| &mut c.attrs)
         } else {
             None
         }

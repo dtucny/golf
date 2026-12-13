@@ -91,6 +91,7 @@ fn document(root: &Node) -> Result<Document, Diagnostic> {
         styles: Vec::new(),
         defs: Vec::new(),
         strings: Vec::new(),
+        shared: Default::default(),
         variants: Vec::new(),
         layers: Vec::new(),
         parse_diagnostics: Vec::new(),
@@ -288,17 +289,7 @@ impl Parser {
     }
 
     fn set(&mut self, node: &Node) -> SetOverride {
-        let attr = node.attr("attr").map(english_name);
-        let value = node.attr("value").map(|v| match &attr {
-            Some(attr) => english_value(attr, v),
-            None => v.to_string(),
-        });
-        SetOverride {
-            target: node.attr("ref").map(str::to_string),
-            attr,
-            value,
-            pos: self.pos(node),
-        }
+        set_override(node)
     }
 
     /// An element with attributes only, such as `font` or `region`.
@@ -399,6 +390,21 @@ impl Parser {
             }
         }
         Some(animation)
+    }
+}
+
+/// Reads a `<set>`, in a document or in a live update.
+pub(crate) fn set_override(node: &Node) -> SetOverride {
+    let attr = node.attr("attr").map(english_name);
+    let value = node.attr("value").map(|v| match &attr {
+        Some(attr) => english_value(attr, v),
+        None => v.to_string(),
+    });
+    SetOverride {
+        target: node.attr("ref").map(str::to_string),
+        attr,
+        value,
+        pos: node.pos,
     }
 }
 

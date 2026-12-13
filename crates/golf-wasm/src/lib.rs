@@ -13,13 +13,16 @@
 //! Links are the page's to follow. [`Player::links`] says where they are on
 //! a frame and where each leads, and [`Player::hover`] says which one the
 //! viewer is pointing at, so that it is drawn with its `hoverStyle`.
+//!
+//! Live updates are the page's to deliver. [`Player::update`] takes one
+//! however it arrived, and frames from its time on are drawn with it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 
-use golf_core::{Document, Link, Rational, Timeline};
-use golf_render::{LinkArea, Scene, SceneOptions, Surface};
+use golf_core::{Document, Link, Live, Rational, Timeline, Update};
+use golf_render::{LinkArea, LiveScene, Scene, SceneOptions, Surface};
 
 /// Why a scene could not be prepared.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,7 +58,15 @@ pub struct PlayerLink {
 pub struct Player {
     doc: Option<Document>,
     resources: BTreeMap<String, Vec<u8>>,
-    scene: Option<Scene>,
+    scene: Option<LiveScene>,
+    /// The document as opened and the updates taken so far, to check each
+    /// new one against whether or not a scene is prepared.
+    live: Option<Live>,
+    /// Every update taken, with the time it came at, to give to each scene
+    /// prepared from now on: a new size or language starts a new scene.
+    updates: Vec<(Update, Rational)>,
+    /// Which of `links` the viewer is pointing at.
+    hot: Option<usize>,
     /// The surface every frame is drawn on, kept from frame to frame.
     target: Option<Surface>,
     /// [`Scene::frame_key`] of the frame in `pixels`: while the next frame's
@@ -83,6 +94,9 @@ impl Player {
     pub fn open(&mut self, source: &str) -> Result<(), String> {
         self.scene = None;
         self.doc = None;
+        self.live = None;
+        self.updates.clear();
+        self.hot = None;
         let doc = golf_core::parse(source).map_err(|d| d.to_string())?;
         let errors: Vec<String> = golf_core::check(&doc)
             .iter()
@@ -92,6 +106,7 @@ impl Player {
         if !errors.is_empty() {
             return Err(errors.join("\n"));
         }
+        self.live = Some(Live::new(doc.clone()));
         self.doc = Some(doc);
         Ok(())
     }
@@ -138,6 +153,13 @@ impl Player {
         };
         match Scene::new(doc, &options, &load) {
             Ok(scene) => {
+                let mut scene = LiveScene::new(scene);
+                for (update, pts) in &self.updates {
+                    // Each was valid for the document as opened. One that
+                    // this size's variant has made impossible is left out.
+                    let _ = scene.update(update.clone(), *pts);
+                }
+                self.hot = None;
                 self.scene = Some(scene);
                 self.target = Some(Surface::new(width, height));
                 self.drawn = None;
@@ -157,10 +179,24 @@ impl Player {
     /// Returns whether the picture changed: `false` means the frame is the
     /// same as the one already in [`Player::pixels`], and nothing was drawn.
     pub fn render(&mut self, num: i128, den: i128) -> Result<bool, String> {
-        let (Some(scene), Some(target)) = (&self.scene, &mut self.target) else {
+        let (Some(live), Some(target)) = (&mut self.scene, &mut self.target) else {
             return Err("no scene is prepared".into());
         };
         let pts = Rational::new(num, den).ok_or("the time is not a number")?;
+        if live.seek(pts).map_err(|e| e.to_string())? {
+            // Another document: nothing kept from the last frame holds. The
+            // link pointed at stays pointed at if it is still there.
+            self.drawn = None;
+            let scene = live.scene();
+            let areas = scene.links(pts).map_err(|e| e.to_string())?;
+            let kept = self.hot.filter(|&i| {
+                matches!((self.links.get(i), areas.get(i)), (Some(a), Some(b)) if a.link == b.link)
+            });
+            scene.hover(kept.and_then(|i| areas.get(i)));
+            self.hot = kept;
+            self.links = areas;
+        }
+        let scene = live.scene();
         let key = scene.frame_key(pts).map_err(|e| e.to_string())?;
         if self.drawn == Some(key) {
             return Ok(false);
@@ -182,10 +218,15 @@ impl Player {
     /// paint order: where two overlap, the later one is on top. Links that
     /// lead nowhere are left out.
     pub fn links(&mut self, num: i128, den: i128) -> Result<Vec<PlayerLink>, String> {
-        let Some(scene) = &self.scene else {
+        let Some(live) = &mut self.scene else {
             return Err("no scene is prepared".into());
         };
         let pts = Rational::new(num, den).ok_or("the time is not a number")?;
+        if live.seek(pts).map_err(|e| e.to_string())? {
+            self.drawn = None;
+            self.hot = None;
+        }
+        let scene = live.scene();
         let timeline = Timeline::build(scene.document()).map_err(|e| e.to_string())?;
         self.links.clear();
         let mut out = Vec::new();
@@ -213,9 +254,32 @@ impl Player {
     /// link. That link is drawn with its `hoverStyle` from the next
     /// [`Player::render`] on.
     pub fn hover(&mut self, index: Option<usize>) {
-        if let Some(scene) = &self.scene {
-            scene.hover(index.and_then(|i| self.links.get(i)));
+        self.hot = index.filter(|&i| i < self.links.len());
+        if let Some(live) = &self.scene {
+            live.scene().hover(index.and_then(|i| self.links.get(i)));
         }
+    }
+
+    /// Takes live updates from their text, XML or JSON: one `<update>`, or
+    /// `<updates>` holding several. One with no `at` holds from the frame at
+    /// `num / den` seconds on, which the page gives as the frame on screen.
+    /// An update that cannot be applied is refused whole; those before it in
+    /// the text are kept, and the error says which was refused.
+    pub fn update(&mut self, source: &str, num: i128, den: i128) -> Result<(), String> {
+        let (Some(live), Some(doc)) = (&mut self.live, &self.doc) else {
+            return Err("no document is open".into());
+        };
+        let pts = Rational::new(num, den).ok_or("the time is not a number")?;
+        let offset = Timeline::build(doc).map_or(Rational::ZERO, |t| t.offset());
+        for update in golf_core::parse_updates(source).map_err(|d| d.to_string())? {
+            live.push(update.clone(), pts + offset)
+                .map_err(|d| d.to_string())?;
+            if let Some(scene) = &mut self.scene {
+                let _ = scene.update(update.clone(), pts);
+            }
+            self.updates.push((update, pts));
+        }
+        Ok(())
     }
 
     /// The last frame drawn: `width * height * 4` bytes of straight-alpha
@@ -461,6 +525,35 @@ pub unsafe extern "C" fn golf_links(player: *mut Player, num: f64, den: u32) -> 
             player.text = links_json(&links);
             1
         }
+        Err(message) => {
+            player.text = message;
+            0
+        }
+    }
+}
+
+/// Takes live updates from their text. One with no `at` holds from the
+/// frame at `num / den` seconds on. Returns 1 when all were taken and 0 when
+/// one was refused, with the reason in the text.
+///
+/// # Safety
+/// `player` must be live, and `ptr` must point at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn golf_update(
+    player: *mut Player,
+    ptr: *const u8,
+    len: usize,
+    num: f64,
+    den: u32,
+) -> i32 {
+    let player = &mut *player;
+    let result = if num.is_finite() && num.fract() == 0.0 && num.abs() < 9.0e15 {
+        text(ptr, len).and_then(|source| player.update(source, num as i128, den.into()))
+    } else {
+        Err("the time is not a whole number of ticks".to_string())
+    };
+    match result {
+        Ok(()) => 1,
         Err(message) => {
             player.text = message;
             0

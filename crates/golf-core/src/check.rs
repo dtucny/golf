@@ -10,7 +10,7 @@ use crate::link::Link;
 use crate::model::{parse_aspect, Document, Element, ElementKind, Pos, Profile, SetOverride};
 use crate::pin::{pin_box, pin_is_convex, pin_points};
 use crate::time::{FrameRate, Rational};
-use crate::timing::{element_interval, resolve_animation, time_attr, Interval};
+use crate::timing::{element_interval, is_indefinite, resolve_animation, time_attr, Interval};
 
 /// The version of the specification this validator implements.
 const VERSION: &str = "0.1";
@@ -304,6 +304,11 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(id) = e.id() {
                     seen.push((id, e.pos));
+                }
+                for a in &e.animations {
+                    if let Some(id) = a.attr("id") {
+                        seen.push((id, a.pos));
+                    }
                 }
                 collect(&e.children, seen);
             }
@@ -657,6 +662,16 @@ impl<'a> Checker<'a> {
             }
             let begin = interval.map_or(Rational::ZERO, |i| i.begin);
             for animation in &e.animations {
+                // One that waits for a live update is checked as if it began
+                // with its element.
+                let mut started;
+                let animation = if is_indefinite(&animation.attrs) {
+                    started = animation.clone();
+                    started.attrs.remove("begin");
+                    &started
+                } else {
+                    animation
+                };
                 if let Err(d) = resolve_animation(animation, begin, self.rate) {
                     self.out.push(d);
                 }
@@ -950,7 +965,8 @@ impl<'a> Checker<'a> {
                 }
             }
             Some(key) => {
-                let anywhere = doc.strings.iter().any(|t| t.entries.contains_key(key));
+                let anywhere = doc.strings.iter().any(|t| t.entries.contains_key(key))
+                    || doc.shared.contains_key(key);
                 // With no default-language table there is nothing to be
                 // missing from; `strings` already reports that once.
                 let in_default = doc

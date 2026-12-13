@@ -31,6 +31,7 @@ mod pin;
 mod time;
 mod timing;
 mod tree;
+mod update;
 
 pub use check::{check, Resource, ResourceKind};
 pub use diagnostic::{Diagnostic, Severity};
@@ -46,3 +47,4 @@ pub use pin::{pin_box, pin_is_convex, pin_points};
 pub use time::{FrameRate, Rational, TimeError, TimeValue};
 pub use timing::{Ease, Entry, Interval, Phase, Point, Repeat, ResolvedAnimation, Timeline};
 pub use tree::Format;
+pub use update::{parse_updates, Live, StringUpdate, Update};

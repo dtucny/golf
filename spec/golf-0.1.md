@@ -87,6 +87,8 @@ All times are media time: the presentation timestamp of the video, not wall-cloc
 
 **Intervals.** Layers and items carry `begin`, and either `end` or `dur`. An item's times are relative to its parent layer's `begin`. Omitted `end` means "until the parent ends".
 
+**Waiting.** `begin="indefinite"` on a layer, group or item keeps it and everything inside it off the timeline: it is never visible. On an `animate`, `keyframes` or `track` it means the animation never runs, and the element looks as it would without it. Either waits for a live update to give it a time (see Live updates); in a document that gets no updates, it stays as it is.
+
 **Evaluation rule.** An item is visible on a frame when `begin <= pts < end`, using exact rational arithmetic. Animations are sampled at the frame's PTS, so a renderer never interpolates between frames on its own.
 
 **Offset.** The root `timeOffset` attribute shifts the whole document against the video, for overlays authored against a different start point (for example a 01:00:00:00 edit timecode).
@@ -122,6 +124,7 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `strings` | `head` | Localised text table for one language | `xml:lang` |
 | `s` | `strings` | One localised string | `key` |
 | `variant` | `head` | Overrides for another aspect ratio | `aspect`, then `<set ref attr value>` children |
+| `set` | `variant`, `strings`, `update` | Replaces one attribute of the element or animation whose `id` is `ref`; `ref="canvas"` is the canvas | `ref`, `attr`, `value` |
 | `body` | `golf` | Timeline content | (none) |
 | `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, `link`, `hoverStyle`, transform, `pin` |
 | `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `pin`, `pinBox`, `opacity`, `link`, `hoverStyle` |
@@ -129,9 +132,11 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `svg` | `layer`, `group` | Inline vector graphic in the SVG profile | standard SVG attributes within the profile |
 | `image` | `layer`, `group` | Raster image | `src`, `x`, `y`, `width`, `height`, `alt` |
 | `use` | `layer`, `group` | Instance of a `defs` graphic | `href`, `x`, `y`, `transform` |
-| `animate` | any visual element | Tween one attribute | `attr`, `from`, `to`, `begin`, `dur`, `ease`, `repeat` |
-| `keyframes` | any visual element | Multi-point animation of one attribute | `attr`, `ease`; children `<k t value ease>` |
-| `track` | any visual element | A transform sampled at every frame, as a motion tracker writes it | `values`, `kind`, `begin`, `rate`, `repeat` |
+| `animate` | any visual element | Tween one attribute | `id`, `attr`, `from`, `to`, `begin`, `dur`, `ease`, `repeat` |
+| `keyframes` | any visual element | Multi-point animation of one attribute | `id`, `attr`, `ease`; children `<k t value ease>` |
+| `track` | any visual element | A transform sampled at every frame, as a motion tracker writes it | `id`, `values`, `kind`, `begin`, `rate`, `repeat` |
+| `update` | (root of an update), `updates` | A live update: what changes in a document already sent, and from when (see Live updates) | `at`, `reset`; children `<s key>` and `<set>` |
+| `updates` | (root) | Several updates in one file | (none) |
 
 **Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
 
@@ -311,12 +316,79 @@ GOLF has three packaging forms: a plain document for authoring, a zip bundle for
 
 **Bundle layout.** A `.golz` is a zip file whose first entry is an uncompressed `mimetype` file, as in EPUB and ODF, so the type can be detected from the first bytes. The document is `overlay.gol` (or `overlay.golx` or `overlay.golj`) at the root, with `fonts/` and `images/` folders beside it.
 
-**Track carriage.** Two modes:
+**Track carriage.** Three modes:
 
 1. **Whole-document mode.** The whole `.gol` document is one sample covering the full duration. Simple, and suitable for files under a few megabytes.
-2. **Segmented mode.** The document is split into self-contained documents, one per segment (for example 2–6 seconds, aligned with video segments). Each sample repeats the `head` resources it needs. Required for adaptive streaming (DASH, HLS) and live use.
+2. **Segmented mode.** The document is split into self-contained documents, one per segment (for example 2–6 seconds, aligned with video segments). Each sample repeats the `head` resources it needs. It suits adaptive streaming (DASH, HLS) of a programme whose graphics are known when each segment is made.
+3. **Live mode.** The document is sent once, as the track's set-up data, and each sample is one live update (see Live updates). It suits graphics driven by events as they happen, such as scores and tickers, and it does not repeat the `head`.
 
 **Sidecar use.** A player finding `name.gol`, `name.golx`, `name.golj` or `name.golz` next to `name.mp4` should load it automatically, as players do with subtitle files.
+
+## Live updates
+
+Some graphics are not known when the document is written: a score, a clock, a ticker, the name of whoever is speaking. For these the document is a template. It is sent once, with everything that might be shown already in it, and small **updates** then change its strings and attributes as things happen. A document never fetches anything itself; updates are pushed to it.
+
+```xml-fragment
+<update xmlns="urn:x-golf:0.1" at="00:12:03:10">
+  <s key="home-score">1</s>
+  <s key="lt-name">Ana Cruz</s>
+  <s key="lt-note" xml:lang="fil">Gol, ika-12 minuto</s>
+  <set ref="lower" attr="begin" value="now"/>
+</update>
+```
+
+**What an update holds.** An `update` element in the GOLF namespace, with any number of `s` and `set` children:
+
+- `<s key="…">text</s>` gives a string key its text, as an entry in a `strings` table does. With `xml:lang` it is the text for that language; without, it is the text for every language, which is what a score or a name wants.
+- `<set ref="…" attr="…" value="…"/>` replaces one attribute of the element or animation with that `id`, as in a `variant`. It applies after the sets of the aspect variant and the language.
+
+An update cannot add or remove an element. Everything that may appear is in the template, and what is not on screen yet waits with `begin="indefinite"` (see Timing model). Nor can it change an `id`, the canvas, a region or a font, or bring in a resource: the `src` of an image can be set only to an image the template already uses, so a template that swaps between pictures holds them all, in `defs` if nowhere else.
+
+**When it holds.** An update holds from a time on, in the document's own time, the time a layer's `begin` is in. `at` gives the time, in any of the forms a time takes. An update with no `at` takes its time from what delivers it: the presentation time of the sample that carries it, or the frame on screen when a host pushes it.
+
+The document at a time is the template with every update at or before that time applied, in order of time; updates for the same time apply in the order they arrived. So the picture of a frame depends on the template, the updates up to its time, and nothing else: not on when an update arrived, nor on the order updates for different times came in. A player that keeps its updates draws an earlier frame, after a seek back, as it was drawn the first time.
+
+**`now`.** In an update, the value of a `begin` or an `end` may be `now`, or `now+` and a duration such as `now+12f`. It stands for the update's own time, counted from wherever that attribute counts from: the start of the document for a layer, the `begin` of what it is inside for an item, the `begin` of its element for an animation. This is how a waiting graphic is brought on and taken off without the sender working out times:
+
+```xml-fragment
+<layer id="lower" begin="indefinite">
+  …
+  <animate attr="opacity" from="0" to="1" dur="10f"/>
+  <animate id="lower-out" attr="opacity" to="0" begin="indefinite" dur="10f"/>
+</layer>
+```
+
+```xml-fragment
+<update><set ref="lower" attr="begin" value="now"/></update>
+
+<update>
+  <set ref="lower-out" attr="begin" value="now"/>
+  <set ref="lower" attr="end" value="now+10f"/>
+</update>
+```
+
+The first update starts the layer, and its opening animation with it. The second starts the closing animation and ends the layer when that has run. Every `now` in an update is read against the document as it was before that update.
+
+**Reset.** An update with `reset="true"` first puts back everything earlier updates set, so that the document is the template again, and then applies. It therefore holds the whole state: a player that has the template and a reset update needs no update from before it. That is how a viewer joins part-way: whatever delivers updates sends a reset update, holding every value in force, wherever a viewer can join. A player may forget the updates before a reset once it can no longer seek to before it.
+
+**Refusal.** A player applies the whole of an update or none of it. It refuses an update that names an `id` the document lacks, changes what an update may not, or leaves a document that would not be valid, which includes one that needs more than its declared profile. A refused update changes nothing, and the player reports it where it can; the picture carries on from the updates it has.
+
+**In a track.** In live mode (see Packaging) the template is the track's set-up data and every sample is one update, as UTF-8 text in either serialisation. The update takes its time from the sample and has no `at`.
+
+| Container | Template | Updates | Where a viewer can join |
+| --- | --- | --- | --- |
+| MKV | `CodecPrivate` of the `S_GOLF` track; resources as attachments | One block for each update | A block marked as a keyframe is a reset update |
+| MP4, including fragmented MP4 for DASH and HLS | The `golf` sample entry, so in the initialisation segment; resources in a meta box | One sample for each update | A sync sample is a reset update; every segment starts with one |
+
+Where nothing has been set, the reset update at a join point is empty: `<update reset="true"/>`. A new template is a new track, or a new initialisation segment.
+
+**From a host.** A player may also take updates from the program it is part of, such as a script on the page that holds a web player, which may have them from a WebSocket or from timed metadata in the stream. Such a player offers one operation, taking an update, and applies it as it would one from a track. An update pushed with no `at` holds from the frame on screen when it arrives, so it is as prompt as the delivery and no more exact; a host that needs a change on a given frame gives `at`. The host sees to joining: when a player starts, the host sends it a reset update with the values in force.
+
+**As a file.** Updates can be kept in a file, for a recording of a live programme or for testing a template: an `updates` element in the GOLF namespace holding `update` elements, each with `at`. This specification gives such a file no extension or media type.
+
+**Serialisations.** An update has the same two serialisations as a document, by the same rule (see JSON serialisation): the root object is the `update` or `updates` element.
+
+The template [`examples/live-score.gol`](../examples/live-score.gol) and the updates of one match in [`examples/live-score-updates.xml`](../examples/live-score-updates.xml) show a score in the corner and a lower third that comes on for a goal.
 
 ## JSON serialisation
 
@@ -390,7 +462,7 @@ The picture of a frame depends on the time and on which link, if any, is pointed
 
 **Burn-in mode.** A renderer may also composite the overlay into the video for legacy delivery. That is the only point where GOLF content passes through a lossy encode, and it happens once, at the end of the chain.
 
-**Test suite.** Each test is a `.gol` file, a short reference video and expected output frames from the reference renderer. A frame passes when every pixel is within ±2 code values (8-bit) of the reference, which allows for anti-aliasing rounding differences.
+**Test suite.** Each test is a `.gol` file, a short reference video and expected output frames from the reference renderer. A test of live updates adds a file of updates, each with `at`. A frame passes when every pixel is within ±2 code values (8-bit) of the reference, which allows for anti-aliasing rounding differences.
 
 ## Example file
 
@@ -490,7 +562,7 @@ The spec only matters once a file can be authored, validated, rendered and playe
 3. **Burn-in and preview CLI.** `golf render` composites onto a video through ffmpeg, and `golf frame` renders a single PNG at a timestamp for test fixtures.
 4. **Player integrations.** An ffmpeg filter (`-vf golf=overlay.gol`), an mpv plugin, and a web player that runs the renderer as WebAssembly over a `<video>` element.
 5. **Authoring bridges.** A DaVinci Resolve export script that turns Text+ titles and Fusion shapes into GOLF layers, plus importers for ASS/SSA and Lottie, so existing work converts in.
-6. **Muxing.** Tools to add a GOLF track to MKV and MP4, and to split documents for segmented carriage.
+6. **Muxing.** Tools to add a GOLF track to MKV and MP4, to split documents for segmented carriage, and to write updates as the samples of a live track.
 
 ## Decisions
 
@@ -501,7 +573,7 @@ These points were open in the first draft and are now settled.
 | XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). The mapping between them is defined (see JSON serialisation). |
 | Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
 | Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms. A link is the `link` attribute, and `hoverStyle` is how it looks while pointed at (see Element reference and Rendering and conformance). |
-| Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
+| Live streaming | A template and updates. The document is sent once, and each `update` sets string keys and attributes from a time on; it cannot add or remove elements, so what may appear waits in the template with `begin="indefinite"`. A reset update holds the whole state, for a viewer who joins part-way. Updates travel as samples of a track or are pushed by the host; a document never fetches data itself (see Live updates). |
 | Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
 | Perspective | A corner pin: `pin` names the four points an element's box goes to, and a `track` of kind `corner-pin` carries one pin for each frame. It is the map of a flat picture, not a 3D scene: there is no camera, depth or lighting. `full` profile. |
 | Filters | `shadow`, `outline`, `blur` and `backdrop`, in a list applied in order. What a profile must draw exactly follows what a filter costs the player, not its name, and a player draws a defined fallback for the rest instead of refusing the file (see Graphics profile). |
@@ -523,7 +595,6 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 
 ## Open questions
 
-- **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
 - **The blur cap.** A `core` player must draw a shadow blur up to 1/90 of the canvas height. The figure comes from the reference renderer on a desktop processor, where a moving line of text with a shadow at the cap takes about 1.6 ms a frame at 1080p and 7 ms at 4K. It needs measuring on television and set-top hardware before it is fixed.
 
 Left out on purpose: bevel, emboss, inner shadow and inner glow, which few graphics use now; filters that act on the video and not on the overlay, such as chroma key, colour correction and sharpening; and shadows that follow the scene's depth or lighting, which depend on analysing the video.
