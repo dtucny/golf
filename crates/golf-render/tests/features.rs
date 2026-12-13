@@ -481,3 +481,72 @@ fn without_a_picture_a_backdrop_is_its_colour() {
     assert!(close(overlay.pixel(9, 60)[3], 1.0));
     assert!(close(overlay.pixel(11, 60)[3], 0.5));
 }
+
+#[test]
+fn a_box_sits_behind_text() {
+    let caption = |attrs: &str| {
+        let source = format!(
+            r##"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core">
+  <head><canvas width="100" height="100"/>
+    <font id="f" family="Inter" weight="400" src="fonts/Inter-Regular.woff2"/></head>
+  <body><layer begin="0s"><text font="f" size="10" fill="#FFFFFF" x="50" y="40" width="60"
+        align="centre" {attrs}>A much longer first line here then short</text></layer></body>
+</golf>"##
+        );
+        render(&source)
+    };
+    let red = |s: &Surface, x: u32, y: u32| {
+        let p = s.pixel(x, y);
+        close(p[0], 1.0) && close(p[1], 0.0) && close(p[3], 1.0)
+    };
+    let clear = |s: &Surface, x: u32, y: u32| close(s.pixel(x, y)[3], 0.0);
+
+    // No box without a colour.
+    let bare = caption("");
+    assert!(clear(&bare, 22, 36));
+
+    // Glyphs are opaque too, so the box's extent is where anything is.
+    let solid = |s: &Surface, x: u32, y: u32| s.pixel(x, y)[3] > 0.99;
+    let left_of = |s: &Surface, y: u32| (0..100).find(|x| solid(s, *x, y)).unwrap();
+
+    // One rectangle round the whole block: as wide as the widest line on
+    // every line, and from the top of the first line to the foot of the last.
+    let block = caption(r##"box="#FF0000""##);
+    let lines = caption(r##"box="#FF0000" boxFit="lines""##);
+    let last = (30..100).rev().find(|y| solid(&block, 50, *y)).unwrap();
+    let first = (0..60).find(|y| solid(&block, 50, *y)).unwrap();
+    assert!(first < 34 && first > 26, "{first}");
+    assert!(last - first > 30, "{first} to {last}");
+    let left = left_of(&block, first + 3);
+    assert!(left >= 15, "{left}");
+    assert!((first..=last).all(|y| left_of(&block, y) == left));
+    assert!(red(&block, left, first));
+
+    // A rectangle for each line: the first line is narrower than the block,
+    // lines differ, and they meet with nothing between them.
+    assert!(left_of(&lines, first + 3) > left);
+    assert_ne!(left_of(&lines, first + 3), left_of(&lines, last - 3));
+    assert!((first..=last).any(|y| left_of(&lines, y) == left));
+    assert!((first..=last).all(|y| solid(&lines, 50, y)));
+    assert!(clear(&lines, 50, last + 2) && clear(&lines, 50, first - 2));
+
+    // Padding grows the box; a radius cuts its corners.
+    let padded = caption(r##"box="#FF0000" boxPadding="4 8""##);
+    assert!(red(&padded, left - 6, first - 2));
+    assert!(clear(&padded, left - 10, first - 2));
+    assert!(clear(&padded, left - 6, first - 6));
+    let round = caption(r##"box="#FF0000" boxPadding="4 8" boxRadius="6""##);
+    // The corner pixel of the square box is outside the round one.
+    assert!(red(&padded, left - 8, first - 4));
+    assert!(round.pixel(left - 8, first - 4)[3] < 0.2);
+    assert!(red(&round, left - 2, first + 3));
+
+    // The glyphs are drawn over it, in their own colour.
+    let white = (left..80).any(|x| {
+        (first..last).any(|y| {
+            let p = block.pixel(x, y);
+            p[1] > 0.9 && p[2] > 0.9
+        })
+    });
+    assert!(white);
+}

@@ -13,7 +13,7 @@ use golf_core::{
     Diagnostic, Document, Element, ElementKind, Entry, Filter, Phase, Rational, ResolvedAnimation,
     Timeline,
 };
-use tiny_skia::{FillRule, Path, Rect, Transform};
+use tiny_skia::{FillRule, Rect, Transform};
 
 use crate::colour::ColourSpace;
 use crate::image::Image;
@@ -89,7 +89,7 @@ struct Cache {
     /// running is worth keeping a drawing of.
     settled: HashMap<*const Element, u64>,
     /// Text outlines by what they were set from.
-    outlines: HashMap<OutlineKey, Option<Rc<Path>>>,
+    outlines: HashMap<OutlineKey, Rc<text::Layout>>,
     /// Elements drawn on their own (for opacity, a filter or a blend mode),
     /// as they came out, for as long as nothing in them changes.
     composites: HashMap<*const Element, Composite>,
@@ -756,7 +756,11 @@ impl Scene {
 
     /// The outline of a `<text>` this frame, relative to its origin, with
     /// the id of its font.
-    fn text_path(&self, frame: &Frame, e: &Element) -> Result<Option<Rc<Path>>, RenderError> {
+    fn text_layout(
+        &self,
+        frame: &Frame,
+        e: &Element,
+    ) -> Result<Option<Rc<text::Layout>>, RenderError> {
         let Some(content) = self.doc.text_of(e, &self.lang) else {
             return Ok(None);
         };
@@ -797,21 +801,21 @@ impl Scene {
             align: block.align as u8,
             shrink: block.shrink,
         };
-        if let Some(path) = self.cache.borrow().outlines.get(&key) {
-            return Ok(path.clone());
+        if let Some(set) = self.cache.borrow().outlines.get(&key) {
+            return Ok(Some(set.clone()));
         }
-        let path = text::outline(font, &block)
-            .map_err(|message| RenderError::Font {
+        let set = Rc::new(
+            text::layout(font, &block).map_err(|message| RenderError::Font {
                 src: font_id.clone(),
                 message,
-            })?
-            .map(Rc::new);
+            })?,
+        );
         let mut cache = self.cache.borrow_mut();
         if cache.outlines.len() >= MAX_OUTLINES {
             cache.outlines.clear();
         }
-        cache.outlines.insert(key, path.clone());
-        Ok(path)
+        cache.outlines.insert(key, set.clone());
+        Ok(Some(set))
     }
 
     /// The box around what an element draws, in its own coordinates,
@@ -820,8 +824,10 @@ impl Scene {
         let n = |name: &str| self.number(frame, e, name).unwrap_or(0.0);
         match e.kind {
             ElementKind::Text => {
-                let path = self.text_path(frame, e).ok()??;
-                path.bounds()
+                let set = self.text_layout(frame, e).ok()??;
+                set.path
+                    .as_ref()?
+                    .bounds()
                     .transform(Transform::from_translate(n("x"), n("y")))
             }
             ElementKind::Svg => {
@@ -885,17 +891,44 @@ impl Scene {
         ts: Transform,
         target: &mut Surface,
     ) -> Result<(), RenderError> {
-        let Some(path) = self.text_path(frame, e)? else {
+        let Some(set) = self.text_layout(frame, e)? else {
+            return Ok(());
+        };
+        let x = self.number(frame, e, "x").unwrap_or(0.0);
+        let y = self.number(frame, e, "y").unwrap_or(0.0);
+        let ts = ts.pre_translate(x, y);
+
+        // The plate goes under the glyphs: one rectangle around the block,
+        // or one for each line.
+        let plate = self
+            .value(frame, e, "box")
+            .and_then(|c| svg::colour(&c))
+            .filter(|_| set.path.is_some());
+        if let Some(colour) = plate {
+            let (pad_y, pad_x) = self
+                .value(frame, e, "boxPadding")
+                .and_then(|p| padding(&p))
+                .unwrap_or((0.0, 0.0));
+            let radius = self.number(frame, e, "boxRadius").unwrap_or(0.0);
+            let block = text::block_box(&set.lines);
+            let lines = match self.value(frame, e, "boxFit").as_deref() {
+                Some("lines") => set.lines.as_slice(),
+                _ => block.as_slice(),
+            };
+            if let Some(path) = text::plate(lines, pad_x, pad_y, radius) {
+                let paint = Paint::Solid(self.space.graphics8(colour));
+                target.fill_path(&path, ts, &paint, FillRule::Winding);
+            }
+        }
+        let Some(path) = &set.path else {
             return Ok(());
         };
         let fill = self
             .value(frame, e, "fill")
             .and_then(|c| svg::colour(&c))
             .unwrap_or([0, 0, 0, 255]);
-        let x = self.number(frame, e, "x").unwrap_or(0.0);
-        let y = self.number(frame, e, "y").unwrap_or(0.0);
         let paint = Paint::Solid(self.space.graphics8(fill));
-        target.fill_path(&path, ts.pre_translate(x, y), &paint, FillRule::Winding);
+        target.fill_path(path, ts, &paint, FillRule::Winding);
         Ok(())
     }
 }
@@ -910,6 +943,18 @@ fn image_sources(e: &Element, out: &mut Vec<String>) {
     for child in &e.children {
         image_sources(child, out);
     }
+}
+
+/// Reads `boxPadding`: one number for every side, or two, down then across.
+/// Returns `(down, across)`.
+fn padding(text: &str) -> Option<(f32, f32)> {
+    let mut parts = text.split([' ', ',']).filter(|p| !p.is_empty());
+    let down: f32 = parts.next()?.parse().ok()?;
+    let across: f32 = match parts.next() {
+        Some(part) => part.parse().ok()?,
+        None => down,
+    };
+    (parts.next().is_none() && down >= 0.0 && across >= 0.0).then_some((down, across))
 }
 
 /// Whether an element's own `filter`, as written or as animated, has the

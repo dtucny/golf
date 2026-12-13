@@ -392,6 +392,7 @@ impl<'a> Checker<'a> {
                 }
             }
             self.presentation(style);
+            self.text_box(style);
         }
     }
 
@@ -728,8 +729,62 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The attributes of the plate behind text, on a `text` or a `style`.
+    fn text_box(&mut self, e: &Element) {
+        self.keyword(e, "boxFit", &["block", "lines"]);
+        if let Some(radius) = e.attr("boxRadius") {
+            if !radius
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|r| r.is_finite() && r >= 0.0)
+            {
+                self.error(
+                    "number",
+                    e.pos,
+                    format!("`boxRadius` is `{radius}`, which is not a number of 0 or more"),
+                );
+            }
+        }
+        if let Some(padding) = e.attr("boxPadding") {
+            let parts: Vec<&str> = padding
+                .split([' ', ','])
+                .filter(|p| !p.is_empty())
+                .collect();
+            let fine = matches!(parts.len(), 1 | 2)
+                && parts
+                    .iter()
+                    .all(|p| p.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0));
+            if !fine {
+                self.error(
+                    "number",
+                    e.pos,
+                    format!(
+                        "`boxPadding` is `{padding}`; expected one number of 0 or more, or two: down, then across"
+                    ),
+                );
+            }
+        }
+    }
+
     fn text(&mut self, e: &Element) {
         let doc = self.doc;
+        self.text_box(e);
+        let styled = e
+            .attr("style")
+            .and_then(|id| doc.styles.iter().find(|s| s.id() == Some(id)))
+            .is_some_and(|s| s.attr("box").is_some());
+        if e.attr("box").is_none() && !styled {
+            if let Some(attr) = ["boxPadding", "boxRadius", "boxFit"]
+                .into_iter()
+                .find(|a| e.attr(a).is_some())
+            {
+                self.warning(
+                    "layout",
+                    e.pos,
+                    format!("`{attr}` has no effect without a `box` colour"),
+                );
+            }
+        }
         self.keyword(e, "fit", &["shrink"]);
         if e.attr("fit").is_some() && e.attr("width").is_none() {
             self.warning(
