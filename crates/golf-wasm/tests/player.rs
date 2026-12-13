@@ -145,6 +145,79 @@ fn c_interface_round_trip() {
         assert!(golf_dirty(player, 2) > golf_dirty(player, 0));
         assert_eq!(golf_render(player, 0.5, 1), 0);
         assert!(said(player).contains("whole number"));
+        assert_eq!(golf_links(player, 8.0, 1), 1);
+        assert_eq!(said(player), "[]");
+        golf_hover(player, 0);
+        golf_hover(player, -1);
+        assert_eq!(golf_render(player, 8.0, 1), 2);
+        assert_eq!(golf_links(player, 0.5, 1), 0);
         golf_player_free(player);
     }
+}
+
+const LINKS: &str = r##"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector" frameRate="25" timeOffset="2s">
+  <head><canvas width="640" height="360"/>
+    <style id="hot" opacity="0.5"/></head>
+  <body>
+    <layer id="menu" begin="0s" dur="10s">
+      <svg x="0" y="0" width="100" height="50" viewBox="0 0 100 50" alt="Say &quot;more&quot;"
+        link="https://example.org/a?b=c" hoverStyle="hot"><rect width="100" height="50" fill="#FFFFFF"/></svg>
+      <svg x="200" y="0" width="100" height="50" viewBox="0 0 100 50" alt="Part two" link="#part-2"
+        hoverStyle="hot"><rect width="100" height="50" fill="#FFFFFF"/></svg>
+      <svg x="400" y="0" width="100" height="50" viewBox="0 0 100 50" alt="Later" link="#t=20s">
+        <rect width="100" height="50" fill="#FFFFFF"/></svg>
+    </layer>
+    <layer id="part-2" begin="12s" dur="5s">
+      <svg x="0" y="0" width="100" height="50" viewBox="0 0 100 50" role="decoration">
+        <rect width="100" height="50" fill="#FFFFFF"/></svg>
+    </layer>
+  </body>
+</golf>"##;
+
+#[test]
+fn lists_links_and_draws_the_one_pointed_at() {
+    use golf_core::Rational;
+    use golf_wasm::Target;
+
+    let mut player = Player::new();
+    player.open(LINKS).unwrap();
+    player.prepare(640, 360, None).unwrap();
+
+    // The document's clock is two seconds ahead of the video's, so its 12 s
+    // is the video's 10 s.
+    let links = player.links(3, 1).unwrap();
+    let targets: Vec<_> = links.iter().map(|l| l.target.clone()).collect();
+    assert_eq!(
+        targets,
+        [
+            Target::Address("https://example.org/a?b=c".into()),
+            Target::Time(Rational::from_int(10)),
+            Target::Time(Rational::from_int(18)),
+        ]
+    );
+    assert_eq!(links[1].label.as_deref(), Some("Part two"));
+    assert_eq!(links[1].corners[0], (200.0, 0.0));
+    assert_eq!(links[1].corners[2], (300.0, 50.0));
+    assert_eq!(
+        golf_wasm::links_json(&links[..2]),
+        r#"[{"label":"Say \"more\"","corners":[0,0,100,0,100,50,0,50],"address":"https://example.org/a?b=c"},{"label":"Part two","corners":[200,0,300,0,300,50,200,50],"time":10}]"#
+    );
+
+    let alpha = |player: &Player, x: usize| player.pixels()[(10 * 640 + x) * 4 + 3];
+    assert!(player.render(3, 1).unwrap());
+    assert_eq!((alpha(&player, 50), alpha(&player, 250)), (255, 255));
+
+    // Pointing at a link is a new picture, though the time is the same.
+    player.hover(Some(1));
+    assert!(player.render(3, 1).unwrap());
+    assert_eq!((alpha(&player, 50), alpha(&player, 250)), (255, 128));
+    assert!(!player.render(3, 1).unwrap());
+    player.hover(None);
+    assert!(player.render(3, 1).unwrap());
+    assert_eq!(alpha(&player, 250), 255);
+    // A place that is not in the list is no link.
+    player.hover(Some(7));
+    assert!(!player.render(3, 1).unwrap());
+
+    assert_eq!(player.links(16, 1).unwrap(), []);
 }

@@ -12,6 +12,22 @@
 // so the graphics are as sharp as the display, whatever the video's
 // resolution. Fonts and images are fetched relative to the document.
 //
+// Links: the player puts an invisible <a> over each link on screen, in a
+// layer it adds after the canvas, so the browser provides the pointer, the
+// keyboard focus and its ring, and the accessibility tree. The canvas's
+// parent must be positioned (`position: relative`, say) for the layer to
+// sit over the canvas. A link to a time seeks the video; a web address
+// opens in a new tab. The link under the pointer or with the focus is drawn
+// with its `hoverStyle`. Options:
+//
+//   new GolfPlayer(renderer, video, canvas, {
+//     links: false,                      // no links at all
+//     onLink: ({ label, address, time }) => confirm(`Open ${address}?`),
+//   });
+//
+// `onLink` is called before a link is followed, with `address` or `time`
+// (seconds); returning false stops it.
+//
 // Not done yet: blend modes other than `normal` need the video's pixels,
 // and are drawn as `normal`.
 
@@ -72,6 +88,30 @@ function frameTime(video, frame) {
   return far() ? position : time;
 }
 
+// Whether a point is inside the four corners of a link's area.
+function inside(corners, x, y) {
+  let positive = 0;
+  let negative = 0;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = corners[i];
+    const [bx, by] = corners[(i + 1) % 4];
+    const side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    if (side > 0) positive++;
+    else if (side < 0) negative++;
+  }
+  return positive === 0 || negative === 0;
+}
+
+// What makes a link the same link from one frame to the next.
+const identity = (link) => `${link.address ?? `#t=${link.time}`}\n${link.label ?? ""}`;
+
+function clock(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  const pad = (n) => String(n).padStart(2, "0");
+  const [h, m, sec] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
+  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -94,14 +134,25 @@ export class GolfPlayer {
   #frameRequest = null;
   #closed = false;
   #maxPixels;
+  #layer = null; // holds the <a> elements, or null when links are off
+  #anchors = []; // one per link on screen, in paint order
+  #linksText = null; // what the module last said the links are
+  #pointed = null; // the <a> under the pointer
+  #focused = null; // the <a> with the focus
+  #hot = null; // whichever of those two the viewer used last
+  #hoverStale = false; // the module has to be told the hover again
+  #rebuilding = false; // the <a> elements are being replaced
+  #onLink;
 
   /**
    * @param {GolfRenderer} renderer
    * @param {HTMLVideoElement} video
    * @param {HTMLCanvasElement} canvas  laid over the video by the page
-   * @param {{maxPixels?: number}} options  a cap on the canvas's size, for slow devices
+   * @param {{maxPixels?: number, links?: boolean, onLink?: Function}} options
+   *   `maxPixels` caps the canvas's size, for slow devices; `links: false`
+   *   turns links off; `onLink` is asked before a link is followed
    */
-  constructor(renderer, video, canvas, { maxPixels = 3840 * 2160 } = {}) {
+  constructor(renderer, video, canvas, { maxPixels = 3840 * 2160, links = true, onLink = null } = {}) {
     this.#renderer = renderer;
     this.#x = renderer.exports;
     this.#handle = this.#x.golf_player_new();
@@ -109,6 +160,12 @@ export class GolfPlayer {
     this.#canvas = canvas;
     this.#context = canvas.getContext("2d");
     this.#maxPixels = maxPixels;
+    this.#onLink = onLink;
+    if (links) {
+      this.#layer = document.createElement("div");
+      this.#layer.style.cssText = "position:absolute;overflow:hidden;pointer-events:none";
+      canvas.after(this.#layer);
+    }
     this.#observer = new ResizeObserver(() => this.#resized());
     this.#observer.observe(canvas);
     this.#watch(video);
@@ -156,7 +213,10 @@ export class GolfPlayer {
   /** Draws the frame for the video's current time. */
   draw(time = this.#video.currentTime) {
     if (!this.#ready || this.#closed) return;
-    const ticks = Math.round(time * TICKS);
+    this.#render(Math.round(time * TICKS));
+  }
+
+  #render(ticks) {
     if (ticks === this.#lastTime) return;
     const result = this.#x.golf_render(this.#handle, ticks, TICKS);
     if (!result) {
@@ -166,6 +226,13 @@ export class GolfPlayer {
     this.#lastTime = ticks;
     // 2: the picture is the one already on the canvas.
     if (result === 2) return;
+    this.#put();
+    // Links move only when the picture changes.
+    this.#updateLinks(ticks);
+  }
+
+  // Copies the frame the module drew to the canvas.
+  #put() {
     const [x0, y0, x1, y1] = [0, 1, 2, 3].map((edge) => this.#x.golf_dirty(this.#handle, edge));
     const now = x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
     // Put back every pixel that had something last time or has now:
@@ -192,7 +259,151 @@ export class GolfPlayer {
     this.#closed = true;
     this.#unwatch();
     this.#observer.disconnect();
+    this.#layer?.remove();
     this.#x.golf_player_free(this.#handle);
+  }
+
+  // Draws the current frame again, after the hover has changed.
+  #redraw() {
+    if (!this.#ready || this.#closed || this.#lastTime < 0) return;
+    const ticks = this.#lastTime;
+    this.#lastTime = -1;
+    this.#render(ticks);
+  }
+
+  // Makes the <a> elements match the links on the frame.
+  #updateLinks(ticks) {
+    const layer = this.#layer;
+    if (!layer) return;
+    if (!this.#x.golf_links(this.#handle, ticks, TICKS)) {
+      console.error(`golf: ${this.#text()}`);
+      return;
+    }
+    const text = this.#text();
+    if (text === this.#linksText && !this.#hoverStale) return;
+    this.#linksText = text;
+    const links = JSON.parse(text);
+
+    const canvas = this.#canvas;
+    layer.style.left = `${canvas.offsetLeft}px`;
+    layer.style.top = `${canvas.offsetTop}px`;
+    layer.style.width = `${canvas.clientWidth}px`;
+    layer.style.height = `${canvas.clientHeight}px`;
+
+    // While the same links stay on screen their elements are kept, so the
+    // focus stays where it is as they move.
+    const names = links.map(identity);
+    const same = names.length === this.#anchors.length
+      && names.every((name, i) => name === this.#anchors[i].golfName);
+    if (!same) {
+      const find = (old) => {
+        const i = old ? names.indexOf(old.golfName) : -1;
+        return i < 0 ? null : i;
+      };
+      const [pointed, focused, hot] = [find(this.#pointed), find(this.#focused), find(this.#hot)];
+      layer.replaceChildren();
+      this.#anchors = links.map((link, i) => this.#anchor(link, names[i]));
+      layer.append(...this.#anchors);
+      const at = (i) => (i === null ? null : this.#anchors[i]);
+      this.#pointed = at(pointed);
+      this.#focused = null;
+      this.#rebuilding = true;
+      at(focused)?.focus({ preventScroll: true }); // sets #focused
+      this.#rebuilding = false;
+      this.#hot = at(hot);
+      // The module counts links by their place in the list, which is new.
+      this.#hoverStale = true;
+    }
+
+    const scale = canvas.clientWidth / this.#size[0];
+    links.forEach((link, i) => {
+      const a = this.#anchors[i];
+      const corners = [0, 2, 4, 6].map((n) => [link.corners[n] * scale, link.corners[n + 1] * scale]);
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      const [left, top] = [Math.min(...xs), Math.min(...ys)];
+      a.golfLink = link;
+      a.golfCorners = corners;
+      a.style.left = `${left}px`;
+      a.style.top = `${top}px`;
+      a.style.width = `${Math.max(...xs) - left}px`;
+      a.style.height = `${Math.max(...ys) - top}px`;
+    });
+
+    if (this.#hoverStale) {
+      this.#hoverStale = false;
+      this.#x.golf_hover(this.#handle, this.#anchors.indexOf(this.#hot));
+      queueMicrotask(() => this.#redraw());
+    }
+  }
+
+  #anchor(link, name) {
+    const a = document.createElement("a");
+    a.golfName = name;
+    a.style.cssText = "position:absolute;display:block;pointer-events:auto";
+    if (link.address !== undefined) {
+      a.href = link.address;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    } else {
+      a.href = `#t=${link.time}`;
+    }
+    a.setAttribute("aria-label", link.label ?? link.address ?? `Skip to ${clock(link.time)}`);
+
+    // An area that is turned or skewed is smaller than the element's box.
+    const over = (event) => {
+      const box = this.#layer.getBoundingClientRect();
+      return inside(a.golfCorners, event.clientX - box.left, event.clientY - box.top);
+    };
+    const point = (event) => {
+      const on = over(event);
+      a.style.cursor = on ? "pointer" : "default";
+      if (on && this.#pointed !== a) {
+        this.#pointed = a;
+        this.#setHot(a);
+      } else if (!on && this.#pointed === a) {
+        this.#pointed = null;
+        if (this.#hot === a) this.#setHot(this.#focused);
+      }
+    };
+    a.addEventListener("pointerenter", point);
+    a.addEventListener("pointermove", point);
+    a.addEventListener("pointerleave", () => {
+      if (this.#pointed !== a) return;
+      this.#pointed = null;
+      if (this.#hot === a) this.#setHot(this.#focused);
+    });
+    a.addEventListener("focus", () => {
+      this.#focused = a;
+      this.#setHot(a);
+    });
+    a.addEventListener("blur", () => {
+      if (this.#focused !== a) return;
+      this.#focused = null;
+      if (this.#hot === a) this.#setHot(this.#pointed);
+    });
+    a.addEventListener("click", (event) => {
+      const { label, address, time } = a.golfLink;
+      // `detail` is 0 for a click made with the keyboard.
+      const missed = event.detail > 0 && !over(event);
+      if (missed || this.#onLink?.({ label, address, time }) === false) {
+        event.preventDefault();
+        return;
+      }
+      if (time !== undefined) {
+        event.preventDefault();
+        this.#video.currentTime = time;
+      }
+    });
+    return a;
+  }
+
+  #setHot(a) {
+    if (this.#hot === a) return;
+    this.#hot = a;
+    if (!this.#ready || this.#closed || this.#rebuilding) return;
+    this.#x.golf_hover(this.#handle, this.#anchors.indexOf(a));
+    this.#redraw();
   }
 
   #text() {
@@ -259,6 +470,8 @@ export class GolfPlayer {
     this.#size = [width, height];
     this.#drawn = null;
     this.#lastTime = -1;
+    this.#linksText = null;
+    this.#hoverStale = true;
     this.#ready = true;
     this.draw();
   }
