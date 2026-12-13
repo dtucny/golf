@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagnostic::Diagnostic;
+use crate::filter::Filter;
 use crate::model::{parse_aspect, Document, Element, ElementKind, Pos, Profile, SetOverride};
 use crate::time::{FrameRate, Rational};
 use crate::timing::{element_interval, resolve_animation, time_attr, Interval};
@@ -404,20 +405,62 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// One value of a `filter` attribute. A filter never makes a document
+    /// need a higher profile: a player that cannot draw one as written draws
+    /// its fallback, and the author is warned what that will be.
+    fn filter(&mut self, text: &str, pos: Pos) {
+        let filters = match Filter::parse_list(text) {
+            Ok(filters) => filters,
+            Err(why) => return self.error("filter", pos, format!("`filter` is `{text}`: {why}")),
+        };
+        let (Some(declared), Some((_, height))) = (self.doc.profile(), self.doc.canvas_size())
+        else {
+            return;
+        };
+        for filter in filters {
+            if filter.profile(height) <= declared {
+                continue;
+            }
+            let instead = match filter.fallback(declared, height) {
+                Some(Filter::Shadow { blur, .. }) => format!(
+                    "draws it with a blur of {blur}, the most a `{declared}` player must draw on this canvas"
+                ),
+                _ => "draws the item without it".to_string(),
+            };
+            let written = match &filter {
+                Filter::Shadow { blur, .. } => format!("a `shadow` with a blur of {blur}"),
+                Filter::Blur { radius } => format!("`blur({radius})`"),
+                Filter::Outline { .. } => "`outline`".to_string(),
+            };
+            self.warning(
+                "filter-fallback",
+                pos,
+                format!(
+                    "{written} is more than a `{declared}` player must draw; such a player {instead}"
+                ),
+            );
+        }
+    }
+
     /// Attributes that any GOLF element or style may carry.
     fn presentation(&mut self, e: &Element) {
         if let Some(filter) = e.attr("filter") {
-            let f = filter.trim();
-            let known = (f.starts_with("shadow(") || f.starts_with("blur(")) && f.ends_with(')');
-            if !known {
-                self.error(
-                    "enum",
-                    e.pos,
-                    format!("`filter` is `{filter}`; expected `shadow(dx, dy, blur, colour)` or `blur(radius)`"),
-                );
+            self.filter(filter, e.pos);
+        }
+        for animation in e
+            .animations
+            .iter()
+            .filter(|a| a.attr("attr") == Some("filter"))
+        {
+            let keys = animation.keys.iter().filter_map(|k| k.attr("value"));
+            let values: Vec<&str> = [animation.attr("from"), animation.attr("to")]
+                .into_iter()
+                .flatten()
+                .chain(keys)
+                .collect();
+            for value in values {
+                self.filter(value, animation.pos);
             }
-            // Both filters the draft defines, `shadow` and `blur`, are in `vector`.
-            self.need(Profile::Vector, "the `filter` attribute", e.pos);
         }
         if let Some(blend) = e.attr("blend") {
             self.keyword(e, "blend", &BLEND_MODES);

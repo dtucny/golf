@@ -169,7 +169,30 @@ Deterministic rendering is the hardest requirement and the one previous formats 
 
 **SVG subset.** Inline `<svg>` may use only: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, `linearGradient`, `radialGradient`, `clipPath` and `mask`. Not allowed: `script`, `foreignObject`, CSS stylesheets, SMIL animation inside SVG (use GOLF `animate` instead), external references and `filter` (filters are defined by GOLF, below).
 
-**Filters.** Two filters only, both with exact definitions: `shadow(dx, dy, blur, colour)` and `blur(radius)`, where blur is a Gaussian with σ = radius / 2 in canvas units. Both need the `vector` profile. How filters should be divided between profiles in future is an open question (see Filter tiers).
+**Filters.** The `filter` attribute takes one or more of three filters, separated by white space, or `none`. The list is closed, and each filter has an exact definition. Lengths are in canvas units.
+
+| Filter | What it draws |
+| --- | --- |
+| `shadow(dx, dy, blur, colour)` | The item's shape in `colour`, moved by `dx` and `dy`, blurred by `blur`, under the item. A `blur` of 0 gives a hard shadow. A glow is a shadow that is not moved: `shadow(0, 0, blur, colour)` |
+| `outline(width, colour)` | Every point within `width` of the item's shape, in `colour`, under the item. A point takes the greatest alpha the shape has within that distance, so corners are round |
+| `blur(radius)` | The item itself, blurred by `radius` |
+
+- **The shape** of an item is its alpha: everything it draws, children included.
+- **Order.** Filters apply in the order written, each to the picture the one before it left. `outline(3, #000000) shadow(0, 4, 8, #00000099)` gives outlined text whose shadow is the shadow of the outline; the other order would outline the text together with its shadow.
+- **Blur.** A blur is a Gaussian with a standard deviation of half the blur, in both `shadow` and `blur`. Measured in output pixels, a standard deviation under 2 is the Gaussian itself. From 2 up it is three box blurs in a row, of the widths SVG 1.1 gives for `feGaussianBlur`, which is within a few parts in a hundred of the Gaussian and costs the same at any width. Every renderer uses the boxes, so that they agree.
+
+**Filter tiers.** A filter never raises the profile a document needs. Each profile instead has filters its players must draw exactly as written, and a fallback for the rest:
+
+| Filter | `core` | `vector` and `full` |
+| --- | --- | --- |
+| `outline` | As written | As written |
+| `shadow` with a blur up to the cap | As written | As written |
+| `shadow` with a blur above the cap | Drawn with a blur of the cap | As written |
+| `blur` | The item is drawn without it | As written |
+
+The cap is 1/90 of the canvas height: 12 on a 1080-unit canvas. It is provisional (see Open questions). An animated filter is judged at each value it takes. A validator warns when a document's declared profile would draw a fallback, and says which.
+
+The fallback is a rule, not a licence: two players of the same profile draw the same picture. It exists so that one soft shadow cannot make a whole document unplayable on a television.
 
 **Text layout.**
 
@@ -271,8 +294,8 @@ A conforming renderer produces output within a defined tolerance of the referenc
 
 | Profile | Adds | Target players |
 | --- | --- | --- |
-| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables | Any player, including TVs and set-top boxes |
-| `vector` | Inline SVG subset, gradients, `use`/`defs`, filters (`shadow` and `blur`) | Desktop, mobile and web players |
+| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables, `outline`, and `shadow` up to the blur cap | Any player, including TVs and set-top boxes |
+| `vector` | Inline SVG subset, gradients, `use`/`defs`, `shadow` of any blur, `blur` | Desktop, mobile and web players |
 | `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
 
 **Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. Interactivity means links and nothing more: an item may link to a web address or to a time in the video, such as the start of a chapter. GOLF does not define polls, forms or any other way to collect input. The syntax of a link is not yet written (see Open questions).
@@ -282,7 +305,7 @@ A conforming renderer produces output within a defined tolerance of the referenc
 - Evaluate the document at each output frame's presentation timestamp, using exact rational time.
 - Render at the video's display resolution, not the canvas size, so graphics stay sharp on 4K and 8K.
 - Composite after decoding and after any video scaling, so graphics never pass through a video encoder.
-- A renderer that cannot support a file's declared profile shows nothing rather than a partial render, and reports why.
+- A renderer that cannot support a file's declared profile shows nothing rather than a partial render, and reports why. Filters are the one exception: they never raise a file's profile, and a renderer draws the fallback its profile defines (see Filter tiers in Graphics profile).
 
 **Burn-in mode.** A renderer may also composite the overlay into the video for legacy delivery. That is the only point where GOLF content passes through a lossy encode, and it happens once, at the end of the chain.
 
@@ -399,7 +422,7 @@ These points were open in the first draft and are now settled.
 | Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms (see Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
 | Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
-| Filter tiers | A filter's profile follows what it costs the player, not its name. One function serves every tier, and a player that cannot draw a filter as written draws a defined fallback instead of refusing the file (see Filter tiers). |
+| Filters | `shadow`, `outline` and `blur`, in a list applied in order. What a profile must draw exactly follows what a filter costs the player, not its name, and a player draws a defined fallback for the rest instead of refusing the file (see Graphics profile). |
 | Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |
 
 ## Name and registration
@@ -421,32 +444,8 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 - **Perspective.** A `track` follows position, scale and rotation. A graphic pinned to a wall or a screen needs a corner pin, which GOLF's 2D transforms cannot express. Whether to add one is undecided.
 - **Link syntax.** How an item carries a link, how a time in the video or a chapter is named as a target, and what a player shows to say an item can be followed.
 - **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
-- **Filters.** The list of filters and their fallbacks is not final. See below.
-
-### Filter tiers
-
-Today both filters, `shadow` and `blur`, need the `vector` profile. That leaves `core` with no way to keep text readable over video, and it treats a hard shadow the same as a wide blur. Each filter is instead assigned to a profile by what it costs the player, not by its name.
-
-| Cost class | What the player must do | Profile | Filters |
-| --- | --- | --- | --- |
-| Redraw | Draw the shape again, offset and recoloured, with no extra buffer | `core` | A shadow with no blur; a text outline |
-| One bounded blur | One off-screen buffer and a blur with a capped radius | `core`, if the cap suits TV and set-top hardware | A blurred shadow up to the cap |
-| Unbounded or multi-pass | Large blurs, or several passes or buffers | `vector` | A shadow of any radius, `blur(radius)` on a whole element |
-| Reads the video | The filter's input includes the picture underneath | `full` | Backdrop blur (a frosted-glass lower third) |
-
-Decided:
-
-- **One name.** There is one `shadow` function, not one for each tier. The profile a document needs follows from the values it uses, and an animated value counts at its largest.
-- **Managed degradation.** A player that cannot draw a filter as written draws that filter's fallback instead of refusing the file: a `core` player draws a blur above the cap at the cap, for example. Each filter's definition will state its fallback, so that two players of the same profile still agree. This is an exception to the rule that a renderer shows nothing when it cannot support a file's profile; without it, one wide shadow would make a whole document unplayable on a television.
-- **Text outline.** GOLF will add `outline(width, colour)`, in `core`. With a hard shadow, it is the cheap way to keep text readable over video.
-- **Several filters on one item.** An item may carry a list of filters, so that text can have an outline and a shadow together, which is the usual look for captions.
-- **No glow function.** A glow is a shadow with no offset: `shadow(0, 0, blur, colour)`.
-- **Left out.** Bevel, emboss, inner shadow and inner glow, which few graphics use now, and filters that act on the video and not on the overlay, such as chroma key, colour correction and sharpening.
-- **Content-aware shadows.** Out of scope. A shadow that follows scene depth or lighting depends on analysing the video.
-
-Undecided:
-
-- **The cap.** The largest blur radius allowed in `core`, and whether it is in canvas units or relative to text size. It needs measuring on real players first.
-- **Backdrop blur.** It is wanted, but its cost is not known. A player that draws the overlay on a plane of its own, as subtitle renderers and television hardware do, cannot read the video underneath at all. With managed degradation the fallback could be a plain fill that the author chooses. To be settled once the impact on each kind of player is measured.
+- **The blur cap.** A `core` player must draw a shadow blur up to 1/90 of the canvas height. The figure comes from the reference renderer on a desktop processor, where a moving line of text with a shadow at the cap takes about 1.6 ms a frame at 1080p and 7 ms at 4K. It needs measuring on television and set-top hardware before it is fixed.
+- **Backdrop blur.** A frosted-glass plate is wanted, but its cost is not known. A player that draws the overlay on a plane of its own, as subtitle renderers and television hardware do, cannot read the video underneath at all. Its fallback could be a plain fill that the author chooses. To be settled once the impact on each kind of player is measured.
 - **A box behind text.** Captions often sit on a plate sized to the text. That is a property of `text`, not a filter, and is not yet defined.
-- **Exact definitions.** The list must stay closed, and each filter needs an exact definition and fallback, or rendering stops being deterministic.
+
+Left out on purpose: bevel, emboss, inner shadow and inner glow, which few graphics use now; filters that act on the video and not on the overlay, such as chroma key, colour correction and sharpening; and shadows that follow the scene's depth or lighting, which depend on analysing the video.

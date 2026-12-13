@@ -407,27 +407,28 @@ impl Surface {
     /// A Gaussian blur with the given standard deviations, in pixels.
     pub(crate) fn gaussian_blur(&mut self, sigma_x: f32, sigma_y: f32) {
         let Some(b) = self.dirty else { return };
-        let (kx, ky) = (kernel(sigma_x), kernel(sigma_y));
-        let out = b.grown(
-            (kx.len() / 2) as u32,
-            (ky.len() / 2) as u32,
-            self.width,
-            self.height,
-        );
-        let (w, h) = ((out.x1 - out.x0) as usize, (out.y1 - out.y0) as usize);
+        let (bx, by) = (Blur::new(sigma_x), Blur::new(sigma_y));
+        let (rx, ry) = (bx.reach(), by.reach());
+        // The plane is the drawing with room around it for the blur to
+        // spread into, whether or not that room is on the surface: what
+        // spreads off one pass may spread back on the next.
+        let (bw, bh) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
+        let (w, h) = (bw + 2 * rx, bh + 2 * ry);
         let stride = self.width as usize;
-        let first = out.y0 as usize * stride + out.x0 as usize;
-
-        // Horizontal pass into a scratch buffer, then vertical pass back.
-        let mut tmp = vec![[0.0f32; 4]; w * h];
-        for y in 0..h {
-            let row = &self.px[first + y * stride..first + y * stride + w];
-            convolve_row(row, &mut tmp[y * w..(y + 1) * w], &kx);
+        let mut plane = vec![[0.0f32; 4]; w * h];
+        for y in 0..bh {
+            let from = (b.y0 as usize + y) * stride + b.x0 as usize;
+            plane[(y + ry) * w + rx..][..bw].copy_from_slice(&self.px[from..from + bw]);
         }
-        let mut acc = vec![[0.0f32; 4]; w];
-        for y in 0..h {
-            convolve_column(&tmp, w, h, y, &mut acc, &ky);
-            self.px[first + y * stride..first + y * stride + w].copy_from_slice(&acc);
+        blur_plane(&mut plane, w, h, &bx, &by);
+
+        let out = b.grown(rx as u32, ry as u32, self.width, self.height);
+        let n = (out.x1 - out.x0) as usize;
+        for y in out.y0..out.y1 {
+            let from =
+                (y as usize + ry - b.y0 as usize) * w + (out.x0 as usize + rx - b.x0 as usize);
+            let to = y as usize * stride + out.x0 as usize;
+            self.px[to..to + n].copy_from_slice(&plane[from..from + n]);
         }
         self.mark(out);
     }
@@ -447,49 +448,81 @@ impl Surface {
         debug_assert_eq!((self.width, self.height), (src.width, src.height));
         debug_assert!(self.dirty.is_none());
         let Some(b) = src.dirty else { return };
+        let (bx, by) = (Blur::new(sigma_x), Blur::new(sigma_y));
+        let (rx, ry) = (bx.reach(), by.reach());
+        let (bw, bh) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
+        let (w, h) = (bw + 2 * rx, bh + 2 * ry);
+        // Where the plane's first sample lands on this surface.
+        let (left, top) = (
+            i64::from(b.x0) + dx - rx as i64,
+            i64::from(b.y0) + dy - ry as i64,
+        );
         let (sw, sh) = (i64::from(self.width), i64::from(self.height));
-        let moved = Bounds {
-            x0: (i64::from(b.x0) + dx).clamp(0, sw) as u32,
-            y0: (i64::from(b.y0) + dy).clamp(0, sh) as u32,
-            x1: (i64::from(b.x1) + dx).clamp(0, sw) as u32,
-            y1: (i64::from(b.y1) + dy).clamp(0, sh) as u32,
-        };
-        if moved.x0 >= moved.x1 || moved.y0 >= moved.y1 {
+        let (x0, x1) = (left.clamp(0, sw), (left + w as i64).clamp(0, sw));
+        let (y0, y1) = (top.clamp(0, sh), (top + h as i64).clamp(0, sh));
+        if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let (kx, ky) = (kernel(sigma_x), kernel(sigma_y));
-        let out = moved.grown(
-            (kx.len() / 2) as u32,
-            (ky.len() / 2) as u32,
-            self.width,
-            self.height,
-        );
-        let (w, h) = ((out.x1 - out.x0) as usize, (out.y1 - out.y0) as usize);
-        let stride = self.width as usize;
 
-        // The shape: the source's alpha where it lands, zero around it.
+        // The shape: the source's alpha, with room around it.
+        let stride = self.width as usize;
         let mut shape = vec![0.0f32; w * h];
-        for y in moved.y0..moved.y1 {
-            let from = ((i64::from(y) - dy) * sw + (i64::from(moved.x0) - dx)) as usize;
-            let to = (y - out.y0) as usize * w + (moved.x0 - out.x0) as usize;
-            let n = (moved.x1 - moved.x0) as usize;
-            for (a, p) in shape[to..to + n].iter_mut().zip(&src.px[from..from + n]) {
+        for y in 0..bh {
+            let from = (b.y0 as usize + y) * stride + b.x0 as usize;
+            let row = &mut shape[(y + ry) * w + rx..][..bw];
+            for (a, p) in row.iter_mut().zip(&src.px[from..from + bw]) {
                 *a = p[3];
             }
         }
-        let mut tmp = vec![0.0f32; w * h];
-        for y in 0..h {
-            convolve_row(
-                &shape[y * w..(y + 1) * w],
-                &mut tmp[y * w..(y + 1) * w],
-                &kx,
-            );
+        blur_plane(&mut shape, w, h, &bx, &by);
+
+        let n = (x1 - x0) as usize;
+        for y in y0..y1 {
+            let from = (y - top) as usize * w + (x0 - left) as usize;
+            let to = y as usize * stride + x0 as usize;
+            for (d, a) in self.px[to..to + n].iter_mut().zip(&shape[from..from + n]) {
+                *d = tint.map(|t| t * a);
+            }
         }
-        let mut acc = vec![0.0f32; w];
-        for y in 0..h {
-            convolve_column(&tmp, w, h, y, &mut acc, &ky);
-            let start = (out.y0 as usize + y) * stride + out.x0 as usize;
-            for (d, a) in self.px[start..start + w].iter_mut().zip(&acc) {
+        self.mark(Bounds {
+            x0: x0 as u32,
+            y0: y0 as u32,
+            x1: x1 as u32,
+            y1: y1 as u32,
+        });
+    }
+
+    /// Draws the outline of `src` on this surface, which must be empty and
+    /// the same size: every point within `rx` (across) and `ry` (down) of
+    /// the shape of `src`, in one premultiplied colour. A point takes the
+    /// greatest alpha the shape has within that distance, so the outline of
+    /// a soft edge is as soft.
+    pub(crate) fn draw_outline(&mut self, src: &Surface, rx: f32, ry: f32, tint: [f32; 4]) {
+        debug_assert_eq!((self.width, self.height), (src.width, src.height));
+        debug_assert!(self.dirty.is_none());
+        let Some(b) = src.dirty else { return };
+        let (rx, ry) = (rx.max(0.0), ry.max(0.0));
+        let (pad_x, pad_y) = (rx.ceil() as usize, ry.ceil() as usize);
+        let (bw, bh) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
+        let (w, h) = (bw + 2 * pad_x, bh + 2 * pad_y);
+        let stride = self.width as usize;
+        let mut shape = vec![0.0f32; w * h];
+        for y in 0..bh {
+            let from = (b.y0 as usize + y) * stride + b.x0 as usize;
+            let row = &mut shape[(y + pad_y) * w + pad_x..][..bw];
+            for (a, p) in row.iter_mut().zip(&src.px[from..from + bw]) {
+                *a = p[3];
+            }
+        }
+        let spread = dilate(&shape, w, h, rx, ry);
+
+        let out = b.grown(pad_x as u32, pad_y as u32, self.width, self.height);
+        let n = (out.x1 - out.x0) as usize;
+        for y in out.y0..out.y1 {
+            let from = (y as usize + pad_y - b.y0 as usize) * w
+                + (out.x0 as usize + pad_x - b.x0 as usize);
+            let to = y as usize * stride + out.x0 as usize;
+            for (d, a) in self.px[to..to + n].iter_mut().zip(&spread[from..from + n]) {
                 *d = tint.map(|t| t * a);
             }
         }
@@ -924,6 +957,203 @@ fn convolve_column<T: Sample>(
     }
 }
 
+/// Spreads a `w` by `h` plane of alpha by `rx` across and `ry` down: each
+/// sample becomes the greatest value within that ellipse of it. A sample a
+/// whole pixel inside the edge of the ellipse counts in full, one on the
+/// edge in part, so that the outline's own edge is smooth.
+///
+/// The ellipse is taken a row at a time. In the row `dy` away it is a run of
+/// samples, and the greatest value in a run of fixed length, at every
+/// position along a row, takes a fixed number of steps for each sample
+/// however long the run is.
+fn dilate(src: &[f32], w: usize, h: usize, rx: f32, ry: f32) -> Vec<f32> {
+    let mut out = src.to_vec();
+    let (reach_x, reach_y) = (rx + 1.0, ry + 1.0);
+    let rows = ry.ceil() as isize;
+    let (mut full, mut part) = (vec![0.0f32; w], vec![0.0f32; w]);
+    let mut scratch = Vec::new();
+    for dy in 0..=rows as usize {
+        // How far the ellipse runs to each side in the rows `dy` away.
+        let across = reach_x * (1.0 - (dy as f32 / reach_y).powi(2)).max(0.0).sqrt();
+        let whole = across.floor() as usize;
+        let fraction = across - whole as f32;
+        if whole == 0 {
+            continue;
+        }
+        for sy in 0..h {
+            let row = &src[sy * w..(sy + 1) * w];
+            if row.iter().all(|a| *a == 0.0) {
+                continue;
+            }
+            // Samples nearer than `whole` count in full; the one at `whole`
+            // counts for the fraction left over. The row above and the row
+            // below at this distance take the same.
+            running_max(row, &mut full, whole - 1, &mut scratch);
+            if fraction > 0.0 {
+                running_max(row, &mut part, whole, &mut scratch);
+                for (f, p) in full.iter_mut().zip(&part) {
+                    *f = f.max(*p * fraction);
+                }
+            }
+            let above = sy.checked_sub(dy);
+            let below = Some(sy + dy).filter(|y| *y < h && dy > 0);
+            for y in [above, below].into_iter().flatten() {
+                for (o, f) in out[y * w..(y + 1) * w].iter_mut().zip(&full) {
+                    *o = o.max(*f);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// For each sample of `row`, the greatest value among it and the `reach`
+/// samples to each side. This is van Herk's method: the row is cut into
+/// blocks as long as the run, and any run is then the end of one block's
+/// running maximum and the start of the next one's.
+fn running_max(row: &[f32], out: &mut [f32], reach: usize, scratch: &mut Vec<f32>) {
+    if reach == 0 {
+        out.copy_from_slice(row);
+        return;
+    }
+    let (w, k) = (row.len(), 2 * reach + 1);
+    // The row with `reach` of nothing at each end, twice over: running
+    // maxima forwards within each block, then backwards.
+    let n = w + 2 * reach;
+    scratch.clear();
+    scratch.resize(2 * n, 0.0);
+    let (forward, backward) = scratch.split_at_mut(n);
+    forward[reach..reach + w].copy_from_slice(row);
+    backward[reach..reach + w].copy_from_slice(row);
+    for i in 1..n {
+        if i % k != 0 {
+            forward[i] = forward[i].max(forward[i - 1]);
+        }
+    }
+    for i in (0..n - 1).rev() {
+        if (i + 1) % k != 0 {
+            backward[i] = backward[i].max(backward[i + 1]);
+        }
+    }
+    for (x, o) in out.iter_mut().enumerate() {
+        *o = backward[x].max(forward[x + k - 1]);
+    }
+}
+
+/// How one axis of a Gaussian blur is computed.
+///
+/// A narrow blur is a convolution with the Gaussian itself. A wide one is
+/// three box blurs in a row, which is how SVG defines its Gaussian blur from
+/// a standard deviation of 2 up: the result is within a few parts in a
+/// hundred of the true curve, and a box blur costs the same at any width,
+/// where the convolution costs more the wider it is.
+enum Blur {
+    Exact(Vec<f32>),
+    /// Three boxes, each as the samples it takes before and after its own.
+    Boxes([(usize, usize); 3]),
+}
+
+impl Blur {
+    fn new(sigma: f32) -> Blur {
+        if sigma < 2.0 {
+            return Blur::Exact(kernel(sigma));
+        }
+        // The box width SVG gives for this standard deviation.
+        let d = (sigma * 3.0 * (2.0 * std::f32::consts::PI).sqrt() / 4.0 + 0.5).floor() as usize;
+        if d % 2 == 1 {
+            let r = (d - 1) / 2;
+            Blur::Boxes([(r, r); 3])
+        } else {
+            // Two boxes of an even width, one leaning each way, then one a
+            // sample wider: together they are centred.
+            let half = d / 2;
+            Blur::Boxes([(half, half - 1), (half - 1, half), (half, half)])
+        }
+    }
+
+    /// How many samples to each side the blur spreads.
+    fn reach(&self) -> usize {
+        match self {
+            Blur::Exact(kernel) => kernel.len() / 2,
+            Blur::Boxes(boxes) => boxes.iter().map(|(before, after)| before.max(after)).sum(),
+        }
+    }
+}
+
+/// Blurs a `w` by `h` plane across and then down. Samples beyond its edges
+/// count as nothing, so the caller leaves [`Blur::reach`] of room around
+/// what it wants blurred.
+fn blur_plane<T: Sample>(plane: &mut Vec<T>, w: usize, h: usize, across: &Blur, down: &Blur) {
+    let mut other = vec![T::ZERO; plane.len()];
+    match across {
+        Blur::Exact(kernel) => {
+            for y in 0..h {
+                convolve_row(
+                    &plane[y * w..(y + 1) * w],
+                    &mut other[y * w..(y + 1) * w],
+                    kernel,
+                );
+            }
+            std::mem::swap(plane, &mut other);
+        }
+        Blur::Boxes(boxes) => {
+            for &(before, after) in boxes {
+                let k = 1.0 / (before + after + 1) as f32;
+                for y in 0..h {
+                    let row = &mut plane[y * w..(y + 1) * w];
+                    // Turn the row into running totals; a box is then the
+                    // difference of two of them.
+                    for x in 1..w {
+                        let previous = row[x - 1];
+                        row[x].add_scaled(previous, 1.0);
+                    }
+                    for (x, out) in other[y * w..(y + 1) * w].iter_mut().enumerate() {
+                        let mut sum = row[(x + after).min(w - 1)];
+                        if let Some(first) = x.checked_sub(before + 1) {
+                            sum.add_scaled(row[first], -1.0);
+                        }
+                        *out = T::ZERO;
+                        out.add_scaled(sum, k);
+                    }
+                }
+                std::mem::swap(plane, &mut other);
+            }
+        }
+    }
+    match down {
+        Blur::Exact(kernel) => {
+            for y in 0..h {
+                convolve_column(plane, w, h, y, &mut other[y * w..(y + 1) * w], kernel);
+            }
+            std::mem::swap(plane, &mut other);
+        }
+        Blur::Boxes(boxes) => {
+            for &(before, after) in boxes {
+                let k = 1.0 / (before + after + 1) as f32;
+                for y in 1..h {
+                    let (above, row) = plane.split_at_mut(y * w);
+                    for (s, p) in row[..w].iter_mut().zip(&above[(y - 1) * w..]) {
+                        s.add_scaled(*p, 1.0);
+                    }
+                }
+                for y in 0..h {
+                    let last = (y + after).min(h - 1) * w;
+                    let first = y.checked_sub(before + 1).map(|f| f * w);
+                    for (x, out) in other[y * w..(y + 1) * w].iter_mut().enumerate() {
+                        let mut sum = plane[last + x];
+                        if let Some(first) = first {
+                            sum.add_scaled(plane[first + x], -1.0);
+                        }
+                        *out = T::ZERO;
+                        out.add_scaled(sum, k);
+                    }
+                }
+                std::mem::swap(plane, &mut other);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1145,5 +1375,48 @@ mod tests {
                 assert!((a[c] - b[c]).abs() < 1e-6, "{a:?} against {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn running_max_matches_the_plain_way() {
+        let row: Vec<f32> = (0..37).map(|i| ((i * 7919) % 13) as f32 / 13.0).collect();
+        let mut scratch = Vec::new();
+        for reach in 0..9 {
+            let mut out = vec![0.0; row.len()];
+            running_max(&row, &mut out, reach, &mut scratch);
+            for (x, got) in out.iter().enumerate() {
+                let lo = x.saturating_sub(reach);
+                let hi = (x + reach).min(row.len() - 1);
+                let want = row[lo..=hi].iter().copied().fold(0.0, f32::max);
+                assert_eq!(*got, want, "reach {reach} at {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_outline_is_a_disc_around_each_point() {
+        let mut dot = Surface::new(31, 31);
+        dot.blend_mask(15, 15, 1, &[255], &Paint::Solid([1.0; 4]));
+        let mut outline = Surface::new(31, 31);
+        outline.draw_outline(&dot, 4.0, 4.0, [0.0, 0.0, 0.5, 1.0]);
+        let alpha = |x: u32, y: u32| outline.pixel(x, y)[3];
+        // Full out to the width along the axes, nothing a pixel beyond it.
+        assert_eq!(alpha(15, 15), 1.0);
+        assert_eq!(alpha(19, 15), 1.0);
+        assert_eq!(alpha(15, 11), 1.0);
+        assert_eq!(alpha(20, 15), 0.0);
+        assert_eq!(alpha(15, 21), 0.0);
+        // A disc, not a square: the corner of the square is outside it.
+        assert_eq!(alpha(19, 19), 0.0);
+        assert!(alpha(18, 18) > 0.5);
+        // The same in every direction.
+        assert_eq!(alpha(17, 18), alpha(18, 17));
+        assert_eq!(alpha(12, 13), alpha(18, 17));
+        assert_eq!(outline.pixel(19, 15), [0.0, 0.0, 0.5, 1.0]);
+        // A width of nothing is the shape itself.
+        let mut same = Surface::new(31, 31);
+        same.draw_outline(&dot, 0.0, 0.0, [1.0; 4]);
+        assert_eq!(same.pixel(15, 15)[3], 1.0);
+        assert_eq!(same.pixel(16, 15)[3], 0.0);
     }
 }
