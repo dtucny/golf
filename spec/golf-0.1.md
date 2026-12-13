@@ -252,7 +252,7 @@ Deterministic rendering is the hardest requirement and the one previous formats 
 
 `backdrop` is the one filter that reads the video, which a player that draws the overlay on a plane of its own cannot do: a subtitle renderer, or a television's graphics plane. Such a player draws the fallback whatever else it supports, and so does not meet the `full` profile. The fallback is what `backdrop(0, colour)` draws: a tinted plate. An author should choose a colour that keeps the text over it readable without the blur.
 
-The cap is 1/90 of the canvas height: 12 on a 1080-unit canvas. It is provisional (see Open questions). An animated filter is judged at each value it takes. A validator warns when a document's declared profile would draw a fallback, and says which.
+The cap is 1/90 of the canvas height: 12 on a 1080-unit canvas (see Decisions). An animated filter is judged at each value it takes. A validator warns when a document's declared profile would draw a fallback, and says which.
 
 The fallback is a rule, not a licence: two players of the same profile draw the same picture. It exists so that one soft shadow cannot make a whole document unplayable on a television.
 
@@ -577,6 +577,7 @@ These points were open in the first draft and are now settled.
 | Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
 | Perspective | A corner pin: `pin` names the four points an element's box goes to, and a `track` of kind `corner-pin` carries one pin for each frame. It is the map of a flat picture, not a 3D scene: there is no camera, depth or lighting. `full` profile. |
 | Filters | `shadow`, `outline`, `blur` and `backdrop`, in a list applied in order. What a profile must draw exactly follows what a filter costs the player, not its name, and a player draws a defined fallback for the rest instead of refusing the file (see Graphics profile). |
+| Blur cap | A `core` player draws a shadow blur up to 1/90 of the canvas height. The figure is set by what a lower third's soft shadow needs, not by what a processor can spare. Measured with the reference renderer on one thread, a line of text that moves every frame costs 1.5 ms a frame more with a shadow at the cap than with a shadow that has no blur at 1080p on a desktop processor, and 26 ms more on a Raspberry Pi 3, whose Cortex-A53 cores are the kind many televisions use. There the same line with no blur already takes 24 ms, more than a frame at 60 frames a second, and half the cap still adds 18 ms. The cost grows steadily with the blur, with no step at any size, so no smaller cap makes a renderer on the processor fit, and a larger one is not needed. A player on such a device draws on its graphics chip, or blurs a shadow once and reuses it while only its position changes. The `blur_cap` example of the reference renderer and `blur-cap.html` beside the web player take the same measurement on other devices. |
 | Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |
 
 ## Name and registration
@@ -595,6 +596,6 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 
 ## Open questions
 
-- **The blur cap.** A `core` player must draw a shadow blur up to 1/90 of the canvas height. The figure comes from the reference renderer on a desktop processor, where a moving line of text with a shadow at the cap takes about 1.6 ms a frame at 1080p and 7 ms at 4K. It needs measuring on television and set-top hardware before it is fixed.
+None at present. The last, the blur cap, is settled under Decisions.
 
 Left out on purpose: bevel, emboss, inner shadow and inner glow, which few graphics use now; filters that act on the video and not on the overlay, such as chroma key, colour correction and sharpening; and shadows that follow the scene's depth or lighting, which depend on analysing the video.

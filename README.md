@@ -82,6 +82,14 @@ The renderer draws every visual feature of the three profiles in the draft: text
 
 The renderer also reports the links on a frame (`Scene::links` and `Scene::link_at`), for a player to follow; none of the players in this repository does yet.
 
+The blur cap is how large a shadow blur every player, a television included, must draw. The draft sets it at 1/90 of the canvas height, and two tools measure what that costs on a device. On one that runs a native build:
+
+```sh
+cargo run --release -p golf-render --example blur_cap            # or -- 1920x1080
+```
+
+In a device's browser, serve [`blur-cap.html`](crates/golf-wasm/web/blur-cap.html) with `golf_wasm.wasm` and `fonts/Inter-Bold.woff2` beside it and open it there. Each prints a table of the time a frame takes at each blur, to paste into a report.
+
 It is not a conformance reference yet:
 
 - Anti-aliasing comes from tiny-skia's supersampled coverage, not the analytic coverage the draft asks for.
@@ -188,7 +196,7 @@ python3 plugins/ograf/golf2ograf.py overlay.gol -o Overlay/
 
 ## Contributing
 
-The draft has a list of [open questions](spec/golf-0.1.md#open-questions); those are the best place to start. Points already settled are under [decisions](spec/golf-0.1.md#decisions). See [CONTRIBUTING.md](CONTRIBUTING.md).
+The draft lists its [open questions](spec/golf-0.1.md#open-questions), none at present, and the points already settled under [decisions](spec/golf-0.1.md#decisions); the [issues](https://github.com/dtucny/golf/issues) are the best place to start. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
