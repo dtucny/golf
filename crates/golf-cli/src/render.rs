@@ -12,7 +12,7 @@ use golf_render::{ColourSpace, Depth, Encoding, Scene, SceneOptions, Surface};
 fn overlay_arg() -> Arg {
     Arg::new("file")
         .value_name("FILE")
-        .help("The .gol or .golx overlay document")
+        .help("The .gol, .golx or .golj overlay document")
         .required(true)
         .value_parser(clap::value_parser!(PathBuf))
 }

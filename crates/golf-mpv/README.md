@@ -2,7 +2,7 @@
 
 An [mpv](https://mpv.io) plugin that draws GOLF overlays over the video as it plays.
 
-Open a video that has a `.gol` file of the same name beside it (`ride.mp4` and `ride.gol`) and the overlay appears. It is drawn at the size the picture has in the window, not the video's own size, so text and lines stay sharp however large the window is.
+Open a video that has a `.gol` file of the same name beside it (`ride.mp4` and `ride.gol`) and the overlay appears. A `.golx` or `.golj` file is found the same way. It is drawn at the size the picture has in the window, not the video's own size, so text and lines stay sharp however large the window is.
 
 ## Build and install
 

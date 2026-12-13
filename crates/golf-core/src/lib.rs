@@ -1,6 +1,7 @@
 //! Core library for GOLF, the Graphics Overlaid Layer Format.
 //!
-//! It reads the XML serialisation of a GOLF 0.1 document, resolves its timing
+//! It reads a GOLF 0.1 document in either serialisation, XML or JSON, converts
+//! between the two, resolves its timing
 //! in exact rational arithmetic, looks up localised text, applies aspect
 //! variants, and validates a document against the specification. It does not
 //! render.
@@ -20,11 +21,13 @@
 
 mod check;
 mod diagnostic;
+mod json;
 mod localise;
 mod model;
 mod parse;
 mod time;
 mod timing;
+mod tree;
 
 pub use check::{check, Resource, ResourceKind};
 pub use diagnostic::{Diagnostic, Severity};
@@ -33,6 +36,7 @@ pub use model::{
     parse_aspect, Animation, AnimationKind, Attrs, Document, Element, ElementKind, Key, Pos,
     Profile, SetOverride, StringTable, Variant, NAMESPACE, SVG_NAMESPACE,
 };
-pub use parse::parse;
+pub use parse::{convert, parse, parse_json, parse_xml};
 pub use time::{FrameRate, Rational, TimeError, TimeValue};
 pub use timing::{Ease, Entry, Interval, Phase, Point, Repeat, ResolvedAnimation, Timeline};
+pub use tree::Format;

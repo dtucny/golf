@@ -128,13 +128,13 @@ fn malformed_xml_is_an_error_with_a_position() {
 fn unreadable_files_exit_two_and_the_rest_are_still_checked() {
     let dir = scratch("unreadable");
     std::fs::write(dir.join("ok.gol"), VALID).unwrap();
-    std::fs::write(dir.join("doc.golj"), "{}").unwrap();
-    let output = golf(&dir, &["check", "missing.gol", "doc.golj", "ok.gol"]);
+    std::fs::write(dir.join("doc.golz"), "PK").unwrap();
+    let output = golf(&dir, &["check", "missing.gol", "doc.golz", "ok.gol"]);
     assert_eq!(output.status.code(), Some(2));
     let err = stderr(&output);
     assert!(err.contains("missing.gol: cannot read file"), "{err}");
     assert!(
-        err.contains("doc.golj: the JSON serialisation is not defined yet"),
+        err.contains("doc.golz: bundles are not supported yet"),
         "{err}"
     );
     assert!(
@@ -229,4 +229,52 @@ fn frame_renders_the_showcase_over_a_colour() {
     let bytes = std::fs::read(&out).unwrap();
     // IHDR: 480x270, 8 bits, colour type 2 (RGB).
     assert_eq!(&bytes[16..26], &[0, 0, 1, 224, 0, 0, 1, 14, 8, 2]);
+}
+
+#[test]
+fn converts_to_json_and_back() {
+    let dir = scratch("convert");
+    std::fs::write(dir.join("a.gol"), VALID).unwrap();
+
+    // The output's extension chooses the serialisation.
+    let output = golf(&dir, &["convert", "a.gol", "-o", "a.golj"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let json = std::fs::read_to_string(dir.join("a.golj")).unwrap();
+    assert!(json.starts_with("{\n  \"element\": \"golf\","), "{json}");
+
+    // With nothing to choose it, the output is in the other serialisation.
+    let output = golf(&dir, &["convert", "a.golj"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let xml = stdout(&output).join("\n");
+    assert!(xml.contains("<text>Hi</text>"), "{xml}");
+
+    // `--to` overrides both.
+    let output = golf(&dir, &["convert", "a.golj", "--to", "json"]);
+    assert_eq!(stdout(&output).join("\n") + "\n", json);
+
+    // The JSON form checks like the XML one.
+    let output = golf(&dir, &["check", "a.golj", "a.gol"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stderr(&output).contains("2 files checked: 0 errors, 0 warnings"));
+}
+
+#[test]
+fn a_json_error_names_its_line() {
+    let dir = scratch("json-error");
+    std::fs::write(
+        dir.join("bad.golj"),
+        "{\n  \"element\": \"golf\",\n  \"attrs\": { \"version\": 0.1 }\n}\n",
+    )
+    .unwrap();
+    let output = golf(&dir, &["check", "bad.golj"]);
+    assert_eq!(output.status.code(), Some(1));
+    let lines = stdout(&output);
+    assert!(
+        lines[0].starts_with("bad.golj:3:14: error[json]"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[0].contains("every attribute value is a string"),
+        "{lines:?}"
+    );
 }

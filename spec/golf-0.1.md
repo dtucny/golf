@@ -4,7 +4,7 @@ Draft specification v0.1 · 12 December 2026 · Editor: Dan
 
 ## Abstract
 
-GOLF is an open XML format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
+GOLF is an open format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
 
 This is a working draft (v0.1). Element names, attribute names and the namespace are provisional.
 
@@ -42,7 +42,7 @@ GOLF borrows the timing rigour of TTML, the player-side rendering of ASS, and a 
 
 A GOLF document is a timeline of layers that a player draws over video after decoding. The player evaluates the document at each frame's timestamp, so graphics are drawn fresh at display resolution and never pass through a video encoder.
 
-- **Document:** one `.gol` file, with a `head` of shared resources and a `body` of timed layers.
+- **Document:** one `.gol` file, written as XML or as JSON, with a `head` of shared resources and a `body` of timed layers.
 - **Layer:** a timed compositing plane. Higher `z` draws on top; layers touch the video's pixels only at compositing.
 - **Item:** something visible inside a layer: text, inline SVG, an image, or an instance of a definition. Groups give items a shared transform and timing.
 - **Timeline:** every layer and item has an interval in media time. A child's times are relative to its parent.
@@ -154,6 +154,7 @@ Deterministic rendering is the hardest requirement and the one previous formats 
 
 - Fonts must be embedded (`<font src>`, OpenType or WOFF2). Strict mode forbids system font fallback; a missing glyph renders as the font's .notdef glyph.
 - Shaping follows OpenType rules as implemented by HarfBuzz, including complex scripts and right-to-left text. Line breaking follows Unicode UAX #14.
+- White space in text collapses: the character data directly inside an element is joined in order, each run of white space becomes one space, and the ends are trimmed. This applies to `text` and to `s`, in both serialisations.
 - `width` enables wrapping; without it, text is a single line. `fit="shrink"` scales a block down until it fits its box, never up.
 - Text is rendered as filled outlines at the final scale, not as pre-rasterised bitmaps.
 
@@ -191,7 +192,7 @@ GOLF has three packaging forms: a plain document for authoring, a zip bundle for
 | Track in MKV | (inside `.mkv`) | codec ID `S_GOLF` | Distribution; resources as Matroska attachments |
 | Track in MP4 | (inside `.mp4`) | sample entry `golf` | Distribution; resources in a meta box |
 
-**Serialisations.** XML is the default: a `.gol` file is XML. Authors who want the name to say which serialisation a file uses can name it `.golx` for XML or `.golj` for JSON. The JSON serialisation is a lossless mapping of the XML one, so a document converts in either direction without change. The mapping itself is not yet defined; until it is, this specification describes the XML form only.
+**Serialisations.** XML is the default: a `.gol` file is XML. Authors who want the name to say which serialisation a file uses can name it `.golx` for XML or `.golj` for JSON. The JSON serialisation is a lossless mapping of the XML one, so a document converts in either direction without change (see JSON serialisation). The rest of this specification describes documents in their XML form; everything it says applies to both.
 
 **Bundle layout.** A `.golz` is a zip file whose first entry is an uncompressed `mimetype` file, as in EPUB and ODF, so the type can be detected from the first bytes. The document is `overlay.gol` (or `overlay.golx` or `overlay.golj`) at the root, with `fonts/` and `images/` folders beside it.
 
@@ -201,6 +202,45 @@ GOLF has three packaging forms: a plain document for authoring, a zip bundle for
 2. **Segmented mode.** The document is split into self-contained documents, one per segment (for example 2–6 seconds, aligned with video segments). Each sample repeats the `head` resources it needs. Required for adaptive streaming (DASH, HLS) and live use.
 
 **Sidecar use.** A player finding `name.gol`, `name.golx`, `name.golj` or `name.golz` next to `name.mp4` should load it automatically, as players do with subtitle files.
+
+## JSON serialisation
+
+A `.golj` file carries the same document as a `.gol` file: the same elements, attributes and text, in the same order. Every element becomes one JSON object, by one rule, so a tool needs no knowledge of GOLF's elements to convert a document.
+
+**The element object.** An element is a JSON object with these members and no others:
+
+| Member | Value | When present |
+| --- | --- | --- |
+| `element` | The element's name, a string | Always |
+| `namespace` | `urn:x-golf:0.1`, a string | On the root only, where it is required |
+| `attrs` | An object with one member for each attribute. Every value is a string, exactly as the XML attribute would hold it: `"width": "1920"`, never `"width": 1920` | When the element has attributes |
+| `text` | The element's text, a string, with white space collapsed as Text layout defines | When the element has text |
+| `children` | An array of the element's child elements, in document order | When the element has children |
+
+The document is the object for the root `golf` element. The file is UTF-8.
+
+```json
+{
+  "element": "text",
+  "attrs": { "id": "t-title", "key": "title", "style": "title", "role": "title" },
+  "text": "Rebuilding the carburettor",
+  "children": [
+    { "element": "animate", "attrs": { "attr": "opacity", "from": "0", "to": "1", "dur": "12f", "ease": "out" } }
+  ]
+}
+```
+
+The whole example file in this form is [`examples/workshop-vlog.golj`](../examples/workshop-vlog.golj).
+
+**Mixed content.** A `text` element can hold both characters and `animate` children. The characters are one string however the children are placed among them, so `text` holds that string and `children` holds the animations. Converted to XML, the text is written first and the children after it.
+
+**Names.** An attribute keeps its XML name, including `xml:lang`. Namespaces have no other form in JSON: every element is identified by its local name, and an element inside `svg` is the same element whether the XML wrote it in the GOLF namespace or the SVG one. A document that uses any other namespace, on an element or an attribute, has no JSON form. The American spellings are accepted in JSON as they are in XML.
+
+**What is carried.** Elements, their attributes, their text and the order of their children. Comments, processing instructions, the order of attributes and the layout of the file are not part of a document, and conversion does not keep them. Converting a document to the other serialisation and back gives a document that no reader can tell from the original.
+
+**Strictness.** A reader rejects a JSON document that is not well-formed, that repeats a member name in one object, that has a member this section does not define, or that gives a member a value of the wrong type. It also rejects a name or a character that XML 1.0 cannot carry, so that every JSON document has an XML form.
+
+**Telling them apart.** A JSON document starts with `{`, after any white space, and an XML document never does. A reader given a document without a file name or media type uses that to choose.
 
 ## Rendering and conformance
 
@@ -333,7 +373,7 @@ These points were open in the first draft and are now settled.
 
 | Question | Decision |
 | --- | --- |
-| XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). |
+| XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). The mapping between them is defined (see JSON serialisation). |
 | Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
 | Interactivity | In scope as an optional feature that players may choose not to implement (see Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. The mechanism is still to be designed (see Open questions). |
@@ -352,7 +392,6 @@ This was a web search and a registry lookup, not a trademark search. Registratio
 
 ## Open questions
 
-- **JSON mapping.** The JSON serialisation must map losslessly to the XML one, including mixed content such as a `text` element that holds both characters and `animate` children. The mapping is not yet written.
 - **Motion tracking.** Attaching graphics to moving objects needs per-frame transforms. Is a dense `keyframes` track enough, or does GOLF need a compact `track` element? Undecided.
 - **Interactivity design.** Which interactive elements GOLF defines (links, chapter buttons, polls), how a document declares that it uses them, and how they degrade in a player that does not implement them.
 - **Live updates.** Segmented mode handles adaptive streaming, but live graphics need a way to update content without a new segment.
