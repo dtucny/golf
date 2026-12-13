@@ -168,12 +168,37 @@ impl OutlineBuilder for Outline {
     }
 }
 
+/// The rectangle one line of text occupies, in canvas units relative to the
+/// text's origin. Across, it is the line's advance; down, it is the font's
+/// ascent and descent with half the font's line gap above and below, so that
+/// the rectangles of two lines meet exactly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineBox {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// Text as laid out: its glyph outlines and the rectangle of each line.
+pub struct Layout {
+    /// `None` when the text draws nothing, such as an empty string.
+    pub path: Option<Path>,
+    pub lines: Vec<LineBox>,
+}
+
 /// Lays text out and returns its glyph outlines as one path, in canvas units
 /// relative to the text's origin: the baseline of the first line, at the
 /// left, centre or right of each line according to `align`.
 ///
 /// Returns `None` when the text draws nothing, such as an empty string.
-pub fn outline(font: &Font, block: &TextBlock) -> Result<Option<Path>, String> {
+#[cfg(test)]
+fn outline(font: &Font, block: &TextBlock) -> Result<Option<Path>, String> {
+    Ok(layout(font, block)?.path)
+}
+
+/// Lays text out: its outlines, as [`outline`] gives them, and its lines.
+pub fn layout(font: &Font, block: &TextBlock) -> Result<Layout, String> {
     let face = font.face()?;
     let upem = face.units_per_em() as f32;
     let mut scale = block.size / upem;
@@ -191,6 +216,8 @@ pub fn outline(font: &Font, block: &TextBlock) -> Result<Option<Path>, String> {
         }
     }
     let line_height = f32::from(face.ascender() - face.descender() + face.line_gap()) * scale;
+    let above = (f32::from(face.ascender()) + f32::from(face.line_gap()) / 2.0) * scale;
+    let mut boxes = Vec::with_capacity(lines.len());
 
     let mut out = Outline {
         builder: PathBuilder::new(),
@@ -205,13 +232,72 @@ pub fn outline(font: &Font, block: &TextBlock) -> Result<Option<Path>, String> {
             Align::Centre => -width / 2.0,
             Align::Right => -width,
         };
+        let baseline = index as f32 * line_height;
+        boxes.push(LineBox {
+            left,
+            top: baseline - above,
+            right: left + width,
+            bottom: baseline - above + line_height,
+        });
         for &(glyph, x, y) in &line.glyphs {
             out.x = left + x as f32 * scale;
             out.y = index as f32 * line_height - y as f32 * scale;
             face.outline_glyph(glyph, &mut out);
         }
     }
-    Ok(out.builder.finish())
+    Ok(Layout {
+        path: out.builder.finish(),
+        lines: boxes,
+    })
+}
+
+/// The plate behind text, as one path: a rectangle for each of `lines`
+/// grown by the padding (`pad_x` across, `pad_y` down), with corners of
+/// `radius`, which is held to half the shorter side. Rectangles that touch
+/// or overlap are filled as one shape.
+pub fn plate(lines: &[LineBox], pad_x: f32, pad_y: f32, radius: f32) -> Option<Path> {
+    // How far a curve's control point sits from its end for a quarter circle.
+    const ARC: f32 = 0.552_284_8;
+    let mut builder = PathBuilder::new();
+    for line in lines {
+        let (l, t) = (line.left - pad_x, line.top - pad_y);
+        let (r, b) = (line.right + pad_x, line.bottom + pad_y);
+        if r <= l || b <= t {
+            continue;
+        }
+        let radius = radius.clamp(0.0, (r - l).min(b - t) / 2.0);
+        if radius <= 0.0 {
+            builder.move_to(l, t);
+            builder.line_to(r, t);
+            builder.line_to(r, b);
+            builder.line_to(l, b);
+            builder.close();
+            continue;
+        }
+        let c = radius * (1.0 - ARC);
+        builder.move_to(l + radius, t);
+        builder.line_to(r - radius, t);
+        builder.cubic_to(r - c, t, r, t + c, r, t + radius);
+        builder.line_to(r, b - radius);
+        builder.cubic_to(r, b - c, r - c, b, r - radius, b);
+        builder.line_to(l + radius, b);
+        builder.cubic_to(l + c, b, l, b - c, l, b - radius);
+        builder.line_to(l, t + radius);
+        builder.cubic_to(l, t + c, l + c, t, l + radius, t);
+        builder.close();
+    }
+    builder.finish()
+}
+
+/// The one rectangle that holds every line: the plate for a whole block.
+pub fn block_box(lines: &[LineBox]) -> Option<LineBox> {
+    let first = *lines.first()?;
+    Some(lines.iter().fold(first, |a, b| LineBox {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }))
 }
 
 #[cfg(test)]
@@ -253,6 +339,52 @@ mod tests {
         // Cap height of Inter is about 0.73 em; nothing descends below 0.
         assert!(b.top() < -65.0 && b.top() > -80.0, "{b:?}");
         assert!(b.bottom() <= 1.0, "{b:?}");
+    }
+
+    #[test]
+    fn line_boxes_meet_and_follow_the_alignment() {
+        let font = inter();
+        let wrapped = TextBlock {
+            width: Some(700.0),
+            align: Align::Centre,
+            ..block("Rebuilding the carburettor")
+        };
+        let set = layout(&font, &wrapped).unwrap();
+        assert_eq!(set.lines.len(), 2);
+        let (first, second) = (set.lines[0], set.lines[1]);
+        // One line ends where the next begins, and the baseline of the
+        // first, at 0, is inside it with room for descenders below.
+        assert_eq!(first.bottom, second.top);
+        assert!(first.top < -90.0 && first.bottom > 20.0, "{first:?}");
+        // Centred lines are centred on the origin, each as wide as itself.
+        assert!((first.left + first.right).abs() < 0.01);
+        assert!((second.left + second.right).abs() < 0.01);
+        assert!(first.right - first.left <= 700.0);
+        assert_ne!(first.right, second.right);
+        // The glyphs are inside their lines.
+        let ink = set.path.unwrap().bounds();
+        let whole = block_box(&set.lines).unwrap();
+        assert!(ink.left() >= whole.left - 1.0 && ink.right() <= whole.right + 1.0);
+        assert!(ink.top() >= whole.top && ink.bottom() <= whole.bottom);
+    }
+
+    #[test]
+    fn a_plate_grows_by_its_padding_and_rounds_its_corners() {
+        let line = LineBox {
+            left: 0.0,
+            top: -80.0,
+            right: 300.0,
+            bottom: 20.0,
+        };
+        let square = plate(&[line], 10.0, 5.0, 0.0).unwrap().bounds();
+        assert_eq!(
+            (square.left(), square.top(), square.right(), square.bottom()),
+            (-10.0, -85.0, 310.0, 25.0)
+        );
+        // A radius is held to half the shorter side, so the bounds stay put.
+        let pill = plate(&[line], 10.0, 5.0, 1000.0).unwrap().bounds();
+        assert_eq!(pill, square);
+        assert!(plate(&[], 10.0, 5.0, 0.0).is_none());
     }
 
     #[test]

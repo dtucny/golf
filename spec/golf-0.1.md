@@ -125,7 +125,7 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `body` | `golf` | Timeline content | (none) |
 | `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, transform |
 | `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity` |
-| `text` | `layer`, `group` | A run or block of text | `id`, `key` or inline text, `style`, `x`, `y`, `width`, `align`, `fit`, `role`, `alt` |
+| `text` | `layer`, `group` | A run or block of text | `id`, `key` or inline text, `style`, `x`, `y`, `width`, `align`, `fit`, `box`, `role`, `alt` |
 | `svg` | `layer`, `group` | Inline vector graphic in the SVG profile | standard SVG attributes within the profile |
 | `image` | `layer`, `group` | Raster image | `src`, `x`, `y`, `width`, `height`, `alt` |
 | `use` | `layer`, `group` | Instance of a `defs` graphic | `href`, `x`, `y`, `transform` |
@@ -206,6 +206,20 @@ The fallback is a rule, not a licence: two players of the same profile draw the 
 - White space in text collapses: the character data directly inside an element is joined in order, each run of white space becomes one space, and the ends are trimmed. This applies to `text` and to `s`, in both serialisations.
 - `width` enables wrapping; without it, text is a single line. `fit="shrink"` scales a block down until it fits its box, never up.
 - Text is rendered as filled outlines at the final scale, not as pre-rasterised bitmaps.
+
+**A box behind text.** `box` on a `text`, or on its style, draws a plate behind the text, sized to the text as it is set. It follows the text when a translation is longer or a line wraps differently, which a separate rectangle cannot do. It is in the `core` profile.
+
+| Attribute | Value | Default |
+| --- | --- | --- |
+| `box` | The plate's colour. Without it there is no plate | (none) |
+| `boxFit` | `block`: one rectangle round all the lines. `lines`: a rectangle for each line, as wide as that line | `block` |
+| `boxPadding` | How far the plate reaches beyond the text: one number for every side, or two, down then across | `0` |
+| `boxRadius` | The radius of the plate's corners, held to half the shorter side of a rectangle | `0` |
+
+- A line's rectangle runs across from the start of the line to the end of its advance, and down from the font's ascent above the baseline to its descent below, with half the font's line gap added above and below. The rectangles of two lines therefore meet exactly.
+- With `lines`, the rectangles are one shape: where they touch or their padding overlaps, a colour that is partly transparent is not laid twice.
+- The plate is drawn under the glyphs and is part of the item. A `filter` on the text sees the plate and the glyphs as one shape, so a shadow is the plate's shadow, and `opacity` fades both together.
+- Text that draws nothing has no plate.
 
 **Colour.**
 
@@ -299,7 +313,7 @@ A conforming renderer produces output within a defined tolerance of the referenc
 
 | Profile | Adds | Target players |
 | --- | --- | --- |
-| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables, `outline`, and `shadow` up to the blur cap | Any player, including TVs and set-top boxes |
+| `core` | Text with its `box`, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables, `outline`, and `shadow` up to the blur cap | Any player, including TVs and set-top boxes |
 | `vector` | Inline SVG subset, gradients, `use`/`defs`, `shadow` of any blur, `blur` | Desktop, mobile and web players |
 | `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces, `backdrop` | Editing tools and high-end players |
 
@@ -450,6 +464,5 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 - **Link syntax.** How an item carries a link, how a time in the video or a chapter is named as a target, and what a player shows to say an item can be followed.
 - **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
 - **The blur cap.** A `core` player must draw a shadow blur up to 1/90 of the canvas height. The figure comes from the reference renderer on a desktop processor, where a moving line of text with a shadow at the cap takes about 1.6 ms a frame at 1080p and 7 ms at 4K. It needs measuring on television and set-top hardware before it is fixed.
-- **A box behind text.** Captions often sit on a plate sized to the text. That is a property of `text`, not a filter, and is not yet defined.
 
 Left out on purpose: bevel, emboss, inner shadow and inner glow, which few graphics use now; filters that act on the video and not on the overlay, such as chroma key, colour correction and sharpening; and shadows that follow the scene's depth or lighting, which depend on analysing the video.

@@ -592,3 +592,47 @@ fn a_backdrop_warns_below_the_full_profile() {
     let flat = r##"<layer><image src="a.png" alt="a" filter="backdrop(0, #1E293B99)"/></layer>"##;
     assert_eq!(findings(CORE, "", flat), []);
 }
+
+#[test]
+fn the_box_behind_text_is_checked() {
+    let text = |attrs: &str| format!(r##"<layer><text {attrs}>Hi</text></layer>"##);
+    for fine in [
+        r##"box="#000000CC""##,
+        r##"box="#000000CC" boxPadding="8" boxRadius="6" boxFit="lines""##,
+        r##"box="#000000CC" boxPadding="4 12" boxFit="block""##,
+    ] {
+        assert_eq!(findings(CORE, "", &text(fine)), [], "{fine}");
+    }
+    only(
+        &findings(CORE, "", &text(r##"box="#000" boxFit="words""##)),
+        "enum",
+        "`boxFit` is `words`",
+    );
+    only(
+        &findings(CORE, "", &text(r##"box="#000" boxPadding="1 2 3""##)),
+        "number",
+        "`boxPadding` is `1 2 3`",
+    );
+    only(
+        &findings(CORE, "", &text(r##"box="#000" boxRadius="-2""##)),
+        "number",
+        "`boxRadius` is `-2`",
+    );
+    only(
+        &findings(CORE, "", &text(r#"boxPadding="8""#)),
+        "layout",
+        "`boxPadding` has no effect without a `box` colour",
+    );
+    // The colour may come from the style.
+    let styled = findings(
+        CORE,
+        r##"<style id="caption" box="#000000CC"/>"##,
+        r#"<layer><text style="caption" boxPadding="8">Hi</text></layer>"#,
+    );
+    assert_eq!(styled, []);
+    only(
+        &findings(CORE, r#"<style id="caption" boxFit="word"/>"#, &text("")),
+        "enum",
+        "`boxFit` is `word`",
+    );
+}
