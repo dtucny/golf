@@ -105,7 +105,7 @@ A player that draws straight to the screen can leave the compositing to the grap
 cargo run --release -p golf-gl --example blur_cap_gl             # or -- 1920x1080
 ```
 
-On a Raspberry Pi 3, whose chip takes OpenGL ES 2 only, a frame at 1080p with a shadow at the blur cap takes 20 ms that way, with the processor busy for 6 of them, against 24 ms on the processor alone. The picture is within a code value or two of the reference renderer's, not the same to the bit, and reading it back into memory costs far more than drawing it, so this is for a window or a canvas, not for a player that is handed bitmaps. No player in this repository uses it yet.
+On a Raspberry Pi 3, whose chip takes OpenGL ES 2 only, a frame at 1080p with a shadow at the blur cap takes 20 ms that way, with the processor busy for 6 of them, against 24 ms on the processor alone. The picture is within a code value or two of the reference renderer's, not the same to the bit, and reading it back into memory costs far more than drawing it, so this is for a window or a canvas, not for a player that is handed bitmaps. A blur too wide for one pass on the chip is done in two or three, up to a box of 64 samples (32 on the Pi 3's chip); wider than that, the processor draws the item. The web player uses it, through WebGL.
 
 It is not a conformance reference yet:
 

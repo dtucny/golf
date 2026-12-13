@@ -32,7 +32,8 @@ use std::collections::HashMap;
 use glow::HasContext;
 use golf_core::Rational;
 use golf_render::{
-    blur_kernel, Encoding, Node, Pixels, Plan, PlanFilter, PlanOptions, RenderError, Scene, Tile,
+    blur_kernel, blur_passes, Encoding, Node, Pixels, Plan, PlanFilter, PlanOptions, RenderError,
+    Scene, Tile,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -455,10 +456,8 @@ impl Compositor {
     pub fn draw(&mut self, scene: &Scene, pts: Rational, output: &Output) -> Result<(), GlError> {
         self.resize(scene.width(), scene.height())?;
         self.encoding = scene.colour_space().encoding;
-        // A blur takes a sample for every pixel it reaches each way, and
-        // one more.
         let options = PlanOptions {
-            max_blur_reach: self.max_samples.saturating_sub(1) / 2,
+            max_blur_samples: self.max_samples,
         };
         let plan = scene.plan(pts, &options)?;
         self.frames += 1;
@@ -955,15 +954,8 @@ impl Compositor {
         for (n, filter) in filters.iter().enumerate() {
             match *filter {
                 PlanFilter::Blur { sigma_x, sigma_y } => {
-                    let (rx, ry) = (reach(sigma_x), reach(sigma_y));
-                    let across = area.grown(rx, 0).intersect(room);
-                    let spare = self.surface(across.grown(1, 1), false)?;
-                    self.blur(own, across, sigma_x, (1.0, 0.0), false)?;
-                    self.release(own);
-                    area = across.grown(0, ry).intersect(room);
-                    own = self.surface(area.grown(1, 1), false)?;
-                    self.blur(spare, area, sigma_y, (0.0, 1.0), false)?;
-                    self.release(spare);
+                    (own, area) = self.blurred(own, area, sigma_x, (1, 0), false)?;
+                    (own, area) = self.blurred(own, area, sigma_y, (0, 1), false)?;
                 }
                 PlanFilter::Shadow {
                     dx,
@@ -972,10 +964,9 @@ impl Compositor {
                     sigma_y,
                     colour,
                 } => {
-                    let (rx, ry) = (reach(sigma_x), reach(sigma_y));
-                    // The shape, blurred across and then down, each on a
-                    // surface of its own. First the shape is taken off the
-                    // picture, so that the blur reads plain values.
+                    // The shape, blurred across and then down. First the
+                    // shape is taken off the picture, so that the blur
+                    // reads plain values.
                     let shape = self.surface(area.grown(1, 1), true)?;
                     self.overlaps(area);
                     self.using(&self.copy, own.target.texture, false);
@@ -983,14 +974,8 @@ impl Compositor {
                         .uniform_1_f32(self.copy.uniforms.get("opacity"), 1.0);
                     self.read_surface(&self.copy, own, 0, 0);
                     self.rect(&self.copy, area);
-                    let across = area.grown(rx, 0).intersect(room);
-                    let first = self.surface(across.grown(1, 1), true)?;
-                    self.blur(shape, across, sigma_x, (1.0, 0.0), true)?;
-                    self.release(shape);
-                    let soft = across.grown(0, ry).intersect(room);
-                    let second = self.surface(soft.grown(1, 1), true)?;
-                    self.blur(first, soft, sigma_y, (0.0, 1.0), true)?;
-                    self.release(first);
+                    let (first, across) = self.blurred(shape, area, sigma_x, (1, 0), true)?;
+                    let (second, soft) = self.blurred(first, across, sigma_y, (0, 1), true)?;
 
                     // Where the shadow lands.
                     let lands = soft.moved(dx, dy).intersect(room);
@@ -1038,14 +1023,48 @@ impl Compositor {
         Ok(())
     }
 
-    /// Blurs `from` along one axis onto `area` of the surface being drawn
-    /// on. With `shape`, only alpha is blurred and written.
+    /// Blurs a surface, which holds `area`, along one axis, and gives the
+    /// surface the result is on and the area that holds. The surface given
+    /// is handed back. With `shape`, the surfaces are plain ones, and only
+    /// alpha is blurred and written.
+    ///
+    /// A blur that takes more samples than a program can is done as two or
+    /// three shorter ones, one after another, each on a surface of its
+    /// own: the reference renderer makes a wide blur of three boxes, and
+    /// they need not all be run at once.
+    unsafe fn blurred(
+        &mut self,
+        mut from: Surface,
+        mut area: Area,
+        sigma: f32,
+        axis: (i32, i32),
+        shape: bool,
+    ) -> Result<(Surface, Area), GlError> {
+        let passes = blur_passes(sigma, self.max_samples)
+            .ok_or_else(|| GlError::Unsupported("a blur this wide".to_string()))?;
+        let room = self.room();
+        for (weights, before) in &passes {
+            let reach = (*before).max(weights.len() - 1 - before) as i32;
+            let wider = area.grown(reach * axis.0, reach * axis.1).intersect(room);
+            let onto = self.surface(wider.grown(1, 1), shape)?;
+            self.blur(from, wider, weights, *before, axis, shape)?;
+            self.release(from);
+            from = onto;
+            area = wider;
+        }
+        Ok((from, area))
+    }
+
+    /// One pass of a blur: `from` along one axis onto `area` of the
+    /// surface being drawn on, with these weights, of which `before` come
+    /// before the sample itself.
     unsafe fn blur(
         &mut self,
         from: Surface,
         area: Area,
-        sigma: f32,
-        axis: (f32, f32),
+        weights: &[f32],
+        before: usize,
+        axis: (i32, i32),
         shape: bool,
     ) -> Result<(), GlError> {
         if area.is_empty() {
@@ -1055,7 +1074,6 @@ impl Compositor {
         // neighbours as one, between the two, would halve the work, but
         // leaves the weights to the chip's interpolation, which on a small
         // chip is too coarse to keep to the reference picture.
-        let (weights, before) = blur_kernel(sigma);
         let mut taps: Vec<(f32, f32)> = weights
             .iter()
             .enumerate()
@@ -1074,8 +1092,8 @@ impl Compositor {
         self.using(program, from.target.texture, false);
         gl.uniform_2_f32(
             program.uniforms.get("step"),
-            axis.0 / from.target.width as f32,
-            axis.1 / from.target.height as f32,
+            axis.0 as f32 / from.target.width as f32,
+            axis.1 as f32 / from.target.height as f32,
         );
         gl.uniform_1_f32(program.uniforms.get("shape"), f32::from(u8::from(shape)));
         let offsets: Vec<f32> = taps.iter().map(|t| t.0).collect();
