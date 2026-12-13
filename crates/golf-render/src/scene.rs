@@ -58,7 +58,8 @@ pub struct SceneOptions {
 }
 
 /// Somewhere on a frame that a viewer can follow a link from: the box round
-/// what a linked item draws, carried through its transforms.
+/// what a linked item draws, the plate behind its text included, carried
+/// through its transforms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkArea {
     /// The `link` attribute as written. [`golf_core::Link::parse`] reads it.
@@ -446,7 +447,7 @@ impl Scene {
         }
         let ts = self.placed(frame, e, parent);
         if let Some(link) = e.attr("link").map(str::trim).filter(|l| !l.is_empty()) {
-            if let Some(b) = self.bounds(frame, e) {
+            if let Some(b) = self.extent(frame, e, true) {
                 let corner = |x: f32, y: f32| {
                     let mut point = tiny_skia::Point::from_xy(x, y);
                     ts.map_point(&mut point);
@@ -984,13 +985,25 @@ impl Scene {
     /// The box around what an element draws, in its own coordinates,
     /// before its `transform`: what `origin="centre"` pivots on.
     fn bounds(&self, frame: &Frame, e: &Element) -> Option<Rect> {
+        self.extent(frame, e, false)
+    }
+
+    /// The box round an element, with or without the plates behind its
+    /// text. A plate is part of where a link is followed from, but not of
+    /// the box a `centre` origin is the middle of.
+    fn extent(&self, frame: &Frame, e: &Element, plates: bool) -> Option<Rect> {
         let n = |name: &str| self.number(frame, e, name).unwrap_or(0.0);
         match e.kind {
             ElementKind::Text => {
                 let set = self.text_layout(frame, e).ok()??;
-                set.path
-                    .as_ref()?
-                    .bounds()
+                let glyphs = set.path.as_ref()?.bounds();
+                let plate = if plates {
+                    self.plate(frame, e, &set).map(|(path, _)| path.bounds())
+                } else {
+                    None
+                };
+                plate
+                    .map_or(glyphs, |plate| union(glyphs, plate))
                     .transform(Transform::from_translate(n("x"), n("y")))
             }
             ElementKind::Svg => {
@@ -1006,7 +1019,7 @@ impl Scene {
             ElementKind::Image => self.image(frame, e).map(|(_, rect)| rect),
             ElementKind::Use => {
                 let def = self.definition(e)?;
-                self.bounds(frame, def)?
+                self.extent(frame, def, plates)?
                     .transform(Transform::from_translate(n("x"), n("y")))
             }
             ElementKind::Layer | ElementKind::Group => e
@@ -1015,7 +1028,7 @@ impl Scene {
                 .filter_map(|child| {
                     // A child's box as its parent sees it: moved by the
                     // child's own anchor and transform.
-                    let b = self.bounds(frame, child)?;
+                    let b = self.extent(frame, child, plates)?;
                     let mut ts = Transform::identity();
                     if let Some((x, y)) = child.attr("anchor").and_then(|a| self.anchor(a)) {
                         ts = ts.pre_translate(x, y);
@@ -1028,17 +1041,33 @@ impl Scene {
                     }
                     b.transform(ts)
                 })
-                .reduce(|a, b| {
-                    Rect::from_ltrb(
-                        a.left().min(b.left()),
-                        a.top().min(b.top()),
-                        a.right().max(b.right()),
-                        a.bottom().max(b.bottom()),
-                    )
-                    .unwrap_or(a)
-                }),
+                .reduce(union),
             _ => None,
         }
+    }
+
+    /// The plate behind a text item and its colour, if it has a `box`: one
+    /// rectangle around the block, or one for each line. It is in the
+    /// text's own coordinates, before its `x` and `y`.
+    fn plate(
+        &self,
+        frame: &Frame,
+        e: &Element,
+        set: &text::Layout,
+    ) -> Option<(tiny_skia::Path, [u8; 4])> {
+        set.path.as_ref()?;
+        let colour = self.value(frame, e, "box").and_then(|c| svg::colour(&c))?;
+        let (pad_y, pad_x) = self
+            .value(frame, e, "boxPadding")
+            .and_then(|p| padding(&p))
+            .unwrap_or((0.0, 0.0));
+        let radius = self.number(frame, e, "boxRadius").unwrap_or(0.0);
+        let block = text::block_box(&set.lines);
+        let lines = match self.value(frame, e, "boxFit").as_deref() {
+            Some("lines") => set.lines.as_slice(),
+            _ => block.as_slice(),
+        };
+        Some((text::plate(lines, pad_x, pad_y, radius)?, colour))
     }
 
     /// The definition a `<use>` refers to.
@@ -1063,25 +1092,9 @@ impl Scene {
 
         // The plate goes under the glyphs: one rectangle around the block,
         // or one for each line.
-        let plate = self
-            .value(frame, e, "box")
-            .and_then(|c| svg::colour(&c))
-            .filter(|_| set.path.is_some());
-        if let Some(colour) = plate {
-            let (pad_y, pad_x) = self
-                .value(frame, e, "boxPadding")
-                .and_then(|p| padding(&p))
-                .unwrap_or((0.0, 0.0));
-            let radius = self.number(frame, e, "boxRadius").unwrap_or(0.0);
-            let block = text::block_box(&set.lines);
-            let lines = match self.value(frame, e, "boxFit").as_deref() {
-                Some("lines") => set.lines.as_slice(),
-                _ => block.as_slice(),
-            };
-            if let Some(path) = text::plate(lines, pad_x, pad_y, radius) {
-                let paint = Paint::Solid(self.space.graphics8(colour));
-                target.fill_path(&path, ts, &paint, FillRule::Winding);
-            }
+        if let Some((path, colour)) = self.plate(frame, e, &set) {
+            let paint = Paint::Solid(self.space.graphics8(colour));
+            target.fill_path(&path, ts, &paint, FillRule::Winding);
         }
         let Some(path) = &set.path else {
             return Ok(());
@@ -1106,6 +1119,17 @@ fn image_sources(e: &Element, out: &mut Vec<String>) {
     for child in &e.children {
         image_sources(child, out);
     }
+}
+
+/// The smallest box that holds two others.
+fn union(a: Rect, b: Rect) -> Rect {
+    Rect::from_ltrb(
+        a.left().min(b.left()),
+        a.top().min(b.top()),
+        a.right().max(b.right()),
+        a.bottom().max(b.bottom()),
+    )
+    .unwrap_or(a)
 }
 
 /// Reads `boxPadding`: one number for every side, or two, down then across.

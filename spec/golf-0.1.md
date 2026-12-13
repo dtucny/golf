@@ -173,7 +173,7 @@ A track means exactly what a `keyframes` element on `transform` means that has o
 ```
 
 - A chapter is any layer, group or item with an `id`: a list of chapters is a list of text items that link to them. GOLF defines no separate chapter element.
-- The place a viewer follows a link from is the box round what the item draws, carried through its transforms. For a group it is the box round everything in the group. The gaps between letters are part of a text item's box.
+- The place a viewer follows a link from is the box round what the item draws, carried through its transforms. For a group it is the box round everything in the group. The gaps between letters are part of a text item's box, and so is the plate behind it, with its padding, when it has a `box`: a button is followed from anywhere on it. With `boxFit="lines"` it is the box round all the lines' plates.
 - An item can be followed only while it is on screen and its opacity, and that of everything it is inside, is above zero. Where two linked items overlap, the one drawn later is followed; a linked item inside a linked group is followed in preference to the group.
 - `link` is not a presentation attribute: it has no effect on a `style` or inside `defs`, and it cannot be animated.
 - `hoverStyle` names a `style` to draw a link with while the viewer points at it or has the focus on it, so that a link can show it is one:
@@ -187,7 +187,7 @@ A track means exactly what a `keyframes` element on `transform` means that has o
   - While a link is pointed at, each attribute its hover style sets replaces the item's value for that attribute, whether that came from the item, its `style` or an animation. Attributes the hover style does not set are untouched. The change is immediate: there is no transition.
   - It applies to the linked element and to everything inside it that is not a link of its own, each drawn with its own `hoverStyle` if it has one. So a linked group can recolour its text and leave its plate alone.
   - `hoverStyle` may be written on the element or on its `style`. It cannot be animated, it has no effect inside `defs`, and it has no effect on an element that neither has a `link` nor is inside one.
-  - The place a link is followed from is worked out without hover styles, so one that moves or resizes an item does not move the link out from under the pointer.
+  - The place a link is followed from is worked out without hover styles, so one that moves or resizes an item does not move the link out from under the pointer. A plate that only the hover style gives an item is, for the same reason, not part of that place.
   - Without `hoverStyle` a link is drawn the same whether or not it is pointed at.
 - A link does nothing by itself. See Interactivity under Rendering and conformance for what a player does with it.
 
