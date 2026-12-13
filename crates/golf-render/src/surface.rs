@@ -400,23 +400,12 @@ impl Surface {
         paint: &Paint,
         rule: FillRule,
     ) {
-        let Some(bounds) = path.bounds().transform(transform) else {
-            return;
-        };
-        let clamp = |v: f32, max: u32| v.clamp(0.0, max as f32) as u32;
-        let x0 = clamp(bounds.left().floor() - 1.0, self.width);
-        let y0 = clamp(bounds.top().floor() - 1.0, self.height);
-        let x1 = clamp(bounds.right().ceil() + 1.0, self.width);
-        let y1 = clamp(bounds.bottom().ceil() + 1.0, self.height);
-        if x0 >= x1 || y0 >= y1 || matches!(paint, Paint::Solid(c) if c[3] <= 0.0) {
+        if matches!(paint, Paint::Solid(c) if c[3] <= 0.0) {
             return;
         }
-        let Some(mut mask) = Mask::new(x1 - x0, y1 - y0) else {
-            return;
-        };
-        let shifted = transform.post_translate(-(x0 as f32), -(y0 as f32));
-        mask.fill_path(path, rule, true, shifted);
-        self.blend_mask(x0, y0, x1 - x0, mask.data(), paint);
+        if let Some((b, mask)) = coverage(path, transform, rule, self.width, self.height) {
+            self.blend_mask(b.x0, b.y0, b.x1 - b.x0, &mask, paint);
+        }
     }
 
     /// A Gaussian blur with the given standard deviations, in pixels.
@@ -966,32 +955,28 @@ impl Surface {
             for y in b.y0 as usize..b.y1 as usize {
                 let row = y * stride + b.x0 as usize..y * stride + b.x1 as usize;
                 let bytes = &mut out[row.start * 4..row.end * 4];
-                for (p, o) in self.px[row].iter().zip(bytes.chunks_exact_mut(4)) {
-                    let a = p[3].clamp(0.0, 1.0);
-                    if a <= 0.0 {
-                        continue;
-                    }
-                    let bits = p.map(f32::to_bits);
-                    if bits != last.0 {
-                        // Greys, black and white among them, are most of
-                        // what a shadow or the edge of white text holds:
-                        // one channel then answers for all three.
-                        let r = if p[0] == 0.0 {
-                            codes.code(0.0)
-                        } else {
-                            codes.code(p[0] / a)
-                        };
-                        let rgb = if bits[0] == bits[1] && bits[1] == bits[2] {
-                            [r; 3]
-                        } else {
-                            [r, codes.code(p[1] / a), codes.code(p[2] / a)]
-                        };
-                        last = (bits, [rgb[0], rgb[1], rgb[2], (a * 255.0 + 0.5) as u8]);
-                    }
-                    o.copy_from_slice(&last.1);
-                }
+                codes.encode_row(&self.px[row], bytes, &mut last);
             }
         });
+    }
+
+    /// The pixels of a rectangle of the surface as [`Surface::to_rgba8_into`]
+    /// writes them, row by row with nothing between the rows.
+    pub(crate) fn rgba8_of(&self, space: ColourSpace, b: Bounds) -> Vec<u8> {
+        let (stride, w) = (self.width as usize, (b.x1 - b.x0) as usize);
+        let mut out = vec![0u8; w * (b.y1 - b.y0) as usize * 4];
+        CODES.with_borrow_mut(|codes| {
+            if codes.as_ref().is_none_or(|c| c.space != space) {
+                *codes = Some(Codes::new(space));
+            }
+            let codes = codes.as_ref().expect("just made");
+            let mut last = ([u32::MAX; 4], [0u8; 4]);
+            for (y, bytes) in (b.y0 as usize..b.y1 as usize).zip(out.chunks_exact_mut(w * 4)) {
+                let row = &self.px[y * stride + b.x0 as usize..y * stride + b.x1 as usize];
+                codes.encode_row(row, bytes, &mut last);
+            }
+        });
+        out
     }
 
     /// Composites the surface over an opaque frame encoded for `space`,
@@ -1159,6 +1144,37 @@ impl Codes {
         }
     }
 
+    /// Writes a row of pixels as straight-alpha bytes, leaving the bytes of
+    /// a transparent pixel as they are. `last` carries the last pixel
+    /// converted from one row to the next: graphics are mostly runs of one
+    /// colour, and a pixel the same as the last needs no conversion.
+    fn encode_row(&self, row: &[[f32; 4]], bytes: &mut [u8], last: &mut ([u32; 4], [u8; 4])) {
+        for (p, o) in row.iter().zip(bytes.chunks_exact_mut(4)) {
+            let a = p[3].clamp(0.0, 1.0);
+            if a <= 0.0 {
+                continue;
+            }
+            let bits = p.map(f32::to_bits);
+            if bits != last.0 {
+                // Greys, black and white among them, are most of what a
+                // shadow or the edge of white text holds: one channel then
+                // answers for all three.
+                let r = if p[0] == 0.0 {
+                    self.code(0.0)
+                } else {
+                    self.code(p[0] / a)
+                };
+                let rgb = if bits[0] == bits[1] && bits[1] == bits[2] {
+                    [r; 3]
+                } else {
+                    [r, self.code(p[1] / a), self.code(p[2] / a)]
+                };
+                *last = (bits, [rgb[0], rgb[1], rgb[2], (a * 255.0 + 0.5) as u8]);
+            }
+            o.copy_from_slice(&last.1);
+        }
+    }
+
     /// The eight-bit code of a linear value.
     #[inline]
     fn code(&self, linear: f32) -> u8 {
@@ -1179,6 +1195,59 @@ impl Codes {
                 code as u8
             }
             None => (self.space.encode(linear) * 255.0 + 0.5) as u8,
+        }
+    }
+}
+
+/// How much of each pixel a filled path covers, on a surface of the given
+/// size: the rectangle of pixels the path can touch, and a byte for each,
+/// row by row. Nothing where the path is off the surface.
+pub(crate) fn coverage(
+    path: &Path,
+    transform: Transform,
+    rule: FillRule,
+    width: u32,
+    height: u32,
+) -> Option<(Bounds, Vec<u8>)> {
+    let bounds = path.bounds().transform(transform)?;
+    let clamp = |v: f32, max: u32| v.clamp(0.0, max as f32) as u32;
+    let x0 = clamp(bounds.left().floor() - 1.0, width);
+    let y0 = clamp(bounds.top().floor() - 1.0, height);
+    let x1 = clamp(bounds.right().ceil() + 1.0, width);
+    let y1 = clamp(bounds.bottom().ceil() + 1.0, height);
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    let mut mask = Mask::new(x1 - x0, y1 - y0)?;
+    let shifted = transform.post_translate(-(x0 as f32), -(y0 as f32));
+    mask.fill_path(path, rule, true, shifted);
+    Some((Bounds { x0, y0, x1, y1 }, mask.take()))
+}
+
+/// The weights of a blur along one axis and how many come before the
+/// sample itself: see [`crate::blur_kernel`]. For a wide blur they are the
+/// three boxes run one after another.
+pub(crate) fn blur_kernel(sigma: f32) -> (Vec<f32>, usize) {
+    match Blur::new(sigma) {
+        Blur::Exact(kernel) => {
+            let before = kernel.len() / 2;
+            (kernel, before)
+        }
+        Blur::Boxes(boxes) => {
+            let (mut weights, mut reach_before) = (vec![1.0f32], 0);
+            for (before, after) in boxes {
+                // Output x of a box sums inputs x - before to x + after.
+                let k = 1.0 / (before + after + 1) as f32;
+                let mut next = vec![0.0f32; weights.len() + before + after];
+                for (i, w) in weights.iter().enumerate() {
+                    for slot in &mut next[i..=i + before + after] {
+                        *slot += w * k;
+                    }
+                }
+                weights = next;
+                reach_before += before;
+            }
+            (weights, reach_before)
         }
     }
 }

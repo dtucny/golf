@@ -1,0 +1,19 @@
+[package]
+name = "golf-gl"
+description = "Draws GOLF (Graphics Overlaid Layer Format) overlays on a graphics chip, through OpenGL ES 2 or WebGL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+golf-core.workspace = true
+golf-render.workspace = true
+glow = "0.16"
+
+# A context with no window, for tests, benchmarks and players without one.
+# The libraries are found when the program runs, not when it is built.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+khronos-egl = { version = "6", features = ["dynamic"] }
+libloading = "0.8"

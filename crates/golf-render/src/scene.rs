@@ -22,6 +22,10 @@ use crate::surface::{BlendMode, Bounds, Paint, Surface};
 use crate::svg;
 use crate::text::{self, Align, Font, TextBlock};
 
+mod plan;
+
+pub use plan::{blur_kernel, Node, Pixels, Plan, PlanFilter, PlanOptions, Tile};
+
 /// Why a document could not be rendered.
 #[derive(Debug)]
 pub enum RenderError {
@@ -132,6 +136,10 @@ struct Cache {
     /// Elements drawn on their own (for opacity, a filter or a blend mode),
     /// as they came out, for as long as nothing in them changes.
     composites: HashMap<*const Element, Composite>,
+    /// The tiles of the last frame planned ([`Scene::plan`]), by key, with
+    /// the frame each was last used in. A key whose drawing came out empty
+    /// is kept too, as nothing.
+    tiles: HashMap<u64, (Option<Rc<Tile>>, u64)>,
 }
 
 /// Everything that decides a text outline.
