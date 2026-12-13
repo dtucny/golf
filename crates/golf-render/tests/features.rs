@@ -1025,3 +1025,44 @@ fn a_filtered_item_is_the_same_picture_however_often_it_is_drawn() {
         }
     }
 }
+
+/// The renderer shares the rows of a picture between threads. Whether it
+/// does changes nothing: the examples come out the same to the bit, at a
+/// size large enough for the work to be shared, drawn frame after frame on
+/// one surface and converted for the screen.
+#[test]
+fn threads_do_not_change_the_picture() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for name in ["showcase.gol", "workshop-vlog.gol", "live-score.gol"] {
+        let doc = golf_core::parse(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap();
+        let options = SceneOptions {
+            width: 1920,
+            height: 1080,
+            lang: None,
+        };
+        let frames = |alone: bool| {
+            let scene = Scene::new(&doc, &options, &|src| std::fs::read(dir.join(src))).unwrap();
+            let mut target = Surface::new(1920, 1080);
+            let mut bytes = Vec::new();
+            let mut all = Vec::new();
+            for half in [1, 3, 5, 6, 9, 18, 62] {
+                let draw = |target: &mut Surface, bytes: &mut Vec<u8>| {
+                    let stale = target.dirty();
+                    target.clear();
+                    let time = Rational::new(half, 2).unwrap();
+                    scene.render_onto(time, target).unwrap();
+                    target.to_rgba8_into(scene.colour_space(), bytes, stale);
+                };
+                if alone {
+                    golf_render::on_one_thread(|| draw(&mut target, &mut bytes));
+                } else {
+                    draw(&mut target, &mut bytes);
+                }
+                let sixteen = target.to_rgba(scene.colour_space(), Depth::Sixteen);
+                all.push((bytes.clone(), sixteen, target.dirty()));
+            }
+            all
+        };
+        assert!(frames(true) == frames(false), "{name}");
+    }
+}

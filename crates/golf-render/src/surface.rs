@@ -1,6 +1,7 @@
 //! A frame buffer in linear light with premultiplied alpha, and the
 //! operations the renderer composites with.
 
+use crate::par;
 use tiny_skia::{FillRule, Mask, Path, Transform};
 
 use crate::colour::ColourSpace;
@@ -245,10 +246,27 @@ impl Surface {
     /// a new one.
     pub fn clear(&mut self) {
         let Some(b) = self.dirty.take() else { return };
+        self.rows(b, |_, row| row.fill([0.0; 4]));
+    }
+
+    /// Calls `each` with every row of a rectangle of the surface, and the
+    /// row's number. Rows may be worked on at the same time.
+    fn rows(&mut self, b: Bounds, each: impl Fn(usize, &mut [[f32; 4]]) + Sync) {
         let stride = self.width as usize;
-        for y in b.y0 as usize..b.y1 as usize {
-            self.px[y * stride + b.x0 as usize..y * stride + b.x1 as usize].fill([0.0; 4]);
+        let (x0, x1, y0, y1) = (b.x0 as usize, b.x1 as usize, b.y0 as usize, b.y1 as usize);
+        if x0 >= x1 || y0 >= y1 {
+            return;
         }
+        par::bands(
+            &mut self.px[y0 * stride..y1 * stride],
+            stride,
+            x1 - x0,
+            |first, band| {
+                for (n, row) in band.chunks_exact_mut(stride).enumerate() {
+                    each(y0 + first + n, &mut row[x0..x1]);
+                }
+            },
+        );
     }
 
     /// Copies the drawn-on part of the surface into `out`, row by row, and
@@ -266,13 +284,13 @@ impl Surface {
     /// Composites pixels copied by [`Surface::copy_dirty`] from a surface of
     /// this size, exactly as [`Surface::blend`] would composite that surface.
     pub(crate) fn blend_copy(&mut self, b: Bounds, px: &[[f32; 4]], opacity: f32, mode: BlendMode) {
-        let (w, stride) = ((b.x1 - b.x0) as usize, self.width as usize);
+        let w = (b.x1 - b.x0) as usize;
         if w == 0 || opacity <= 0.0 {
             return;
         }
-        for (row, src) in px.chunks_exact(w).enumerate() {
-            let start = (b.y0 as usize + row) * stride + b.x0 as usize;
-            for (d, s) in self.px[start..start + w].iter_mut().zip(src) {
+        self.rows(b, |y, row| {
+            let from = (y - b.y0 as usize) * w;
+            for (d, s) in row.iter_mut().zip(&px[from..from + w]) {
                 if s[3] == 0.0 {
                     continue;
                 }
@@ -285,7 +303,7 @@ impl Surface {
                     *d = mode.composite(s.map(|v| v * opacity), *d);
                 }
             }
-        }
+        });
         self.mark(b);
     }
 
@@ -309,33 +327,48 @@ impl Surface {
             return;
         }
         let mask_height = coverage.len() as u32 / mask_width;
-        for (row, line) in coverage.chunks_exact(mask_width as usize).enumerate() {
-            let start = ((y0 + row as u32) * self.width + x0) as usize;
-            let dst = &mut self.px[start..start + mask_width as usize];
-            for (column, (d, &c)) in dst.iter_mut().zip(line).enumerate() {
-                if c == 0 {
-                    continue;
-                }
-                let colour = match paint {
-                    Paint::Solid(colour) => *colour,
-                    Paint::Shader(shader) => shader(
-                        (x0 as usize + column) as f32 + 0.5,
-                        (y0 as usize + row) as f32 + 0.5,
-                    ),
-                };
-                let k = f32::from(c) / 255.0;
-                let inv = 1.0 - colour[3] * k;
-                for i in 0..4 {
-                    d[i] = colour[i] * k + d[i] * inv;
-                }
-            }
-        }
-        self.mark(Bounds {
+        let covered = Bounds {
             x0,
             y0,
             x1: x0 + mask_width,
             y1: y0 + mask_height,
-        });
+        };
+        let over = |d: &mut [f32; 4], colour: [f32; 4], c: u8| {
+            let k = f32::from(c) / 255.0;
+            let inv = 1.0 - colour[3] * k;
+            for i in 0..4 {
+                d[i] = colour[i] * k + d[i] * inv;
+            }
+        };
+        match paint {
+            Paint::Solid(colour) => self.rows(covered, |y, dst| {
+                let from = (y - y0 as usize) * mask_width as usize;
+                let line = &coverage[from..from + mask_width as usize];
+                for (d, &c) in dst.iter_mut().zip(line) {
+                    if c != 0 {
+                        over(d, *colour, c);
+                    }
+                }
+            }),
+            // A shader is whatever its maker made it, and stays on this
+            // thread.
+            Paint::Shader(shader) => {
+                for (row, line) in coverage.chunks_exact(mask_width as usize).enumerate() {
+                    let start = ((y0 + row as u32) * self.width + x0) as usize;
+                    let dst = &mut self.px[start..start + mask_width as usize];
+                    for (column, (d, &c)) in dst.iter_mut().zip(line).enumerate() {
+                        if c != 0 {
+                            let at = (
+                                (x0 as usize + column) as f32 + 0.5,
+                                (y0 as usize + row) as f32 + 0.5,
+                            );
+                            over(d, shader(at.0, at.1), c);
+                        }
+                    }
+                }
+            }
+        }
+        self.mark(covered);
     }
 
     /// Composites `src` over this surface, scaled by `opacity`. Both must be
@@ -364,12 +397,15 @@ impl Surface {
         if x0 >= x1 || y0 >= y1 || opacity <= 0.0 {
             return;
         }
-        for y in y0..y1 {
-            let s0 = ((y - dy) * w + (x0 - dx)) as usize;
-            let d0 = (y * w + x0) as usize;
-            let n = (x1 - x0) as usize;
-            let src_row = &src.px[s0..s0 + n];
-            let dst_row = &mut self.px[d0..d0 + n];
+        let onto = Bounds {
+            x0: x0 as u32,
+            y0: y0 as u32,
+            x1: x1 as u32,
+            y1: y1 as u32,
+        };
+        self.rows(onto, |y, dst_row| {
+            let s0 = ((y as i64 - dy) * w + (x0 - dx)) as usize;
+            let src_row = &src.px[s0..s0 + dst_row.len()];
             for (d, s) in dst_row.iter_mut().zip(src_row) {
                 if s[3] == 0.0 {
                     continue;
@@ -383,13 +419,8 @@ impl Surface {
                     d[i] = s[i] * opacity + d[i] * inv;
                 }
             }
-        }
-        self.mark(Bounds {
-            x0: x0 as u32,
-            y0: y0 as u32,
-            x1: x1 as u32,
-            y1: y1 as u32,
         });
+        self.mark(onto);
     }
 
     /// Fills a path, anti-aliased by coverage.
@@ -497,13 +528,19 @@ impl Surface {
         let (w, h) = (bw + 2 * pad_x, bh + 2 * pad_y);
         let stride = self.width as usize;
         let mut shape = vec![0.0f32; w * h];
-        for y in 0..bh {
-            let from = (b.y0 as usize + y) * stride + b.x0 as usize;
-            let row = &mut shape[(y + pad_y) * w + pad_x..][..bw];
-            for (a, p) in row.iter_mut().zip(&self.px[from..from + bw]) {
-                *a = p[3];
-            }
-        }
+        par::bands(
+            &mut shape[pad_y * w..(pad_y + bh) * w],
+            w,
+            bw,
+            |first, band| {
+                for (n, row) in band.chunks_exact_mut(w).enumerate() {
+                    let from = (b.y0 as usize + first + n) * stride + b.x0 as usize;
+                    for (a, p) in row[pad_x..pad_x + bw].iter_mut().zip(&self.px[from..]) {
+                        *a = p[3];
+                    }
+                }
+            },
+        );
         (shape, w, h)
     }
 
@@ -550,13 +587,16 @@ impl Surface {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let stride = self.width as usize;
-        let n = (x1 - x0) as usize;
-        for y in y0..y1 {
-            let from = (y - top) as usize * w + (x0 - left) as usize;
-            let to = y as usize * stride + x0 as usize;
-            let alpha = &shape.alpha[from..from + n];
-            for (d, a) in self.px[to..to + n].iter_mut().zip(alpha) {
+        let onto = Bounds {
+            x0: x0 as u32,
+            y0: y0 as u32,
+            x1: x1 as u32,
+            y1: y1 as u32,
+        };
+        self.rows(onto, |y, row| {
+            let from = (y as i64 - top) as usize * w + (x0 - left) as usize;
+            let alpha = &shape.alpha[from..from + row.len()];
+            for (d, a) in row.iter_mut().zip(alpha) {
                 let under = tint.map(|t| t * a);
                 if d[3] == 0.0 {
                     *d = under;
@@ -567,13 +607,8 @@ impl Surface {
                     }
                 }
             }
-        }
-        self.mark(Bounds {
-            x0: x0 as u32,
-            y0: y0 as u32,
-            x1: x1 as u32,
-            y1: y1 as u32,
         });
+        self.mark(onto);
     }
 
     /// Draws a flat picture as it looks pinned to four points. This surface
@@ -789,14 +824,14 @@ impl Surface {
         debug_assert_eq!((self.width, self.height), (src.width, src.height));
         let Some(b) = src.dirty else { return };
         let stride = self.width as usize;
-        for y in b.y0 as usize..b.y1 as usize {
-            let row = y * stride + b.x0 as usize..y * stride + b.x1 as usize;
-            for (d, s) in self.px[row.clone()].iter_mut().zip(&src.px[row]) {
+        self.rows(b, |y, row| {
+            let from = y * stride + b.x0 as usize;
+            for (d, s) in row.iter_mut().zip(&src.px[from..]) {
                 if s[3] > 0.0 {
                     *d = mode.composite(s.map(|v| v * opacity), *d);
                 }
             }
-        }
+        });
         self.mark(b);
     }
 
@@ -911,25 +946,29 @@ impl Surface {
         let Some(b) = self.dirty else { return };
         // Graphics are mostly runs of one colour: remember the last pixel
         // converted and skip the transfer function when the next is the same.
-        let mut last = ([u32::MAX; 4], [0.0f32; 4]);
-        for y in b.y0 as usize..b.y1 as usize {
-            let first = y * stride + b.x0 as usize;
-            let row = &self.px[first..y * stride + b.x1 as usize];
-            for (i, p) in (first..).zip(row) {
-                let a = p[3].clamp(0.0, 1.0);
-                if a <= 0.0 {
-                    continue;
-                }
-                let bits = p.map(f32::to_bits);
-                if bits != last.0 {
-                    let rgb = [p[0], p[1], p[2]].map(|v| space.encode(v / a));
-                    last = (bits, [rgb[0], rgb[1], rgb[2], a]);
-                }
-                for (c, v) in last.1.iter().enumerate() {
-                    depth.put(out, i * 4 + c, *v);
+        let (x0, x1, y0, y1) = (b.x0 as usize, b.x1 as usize, b.y0 as usize, b.y1 as usize);
+        let rows = &mut out[y0 * stride * sample..y1 * stride * sample];
+        par::bands(rows, stride * sample, x1 - x0, |first, band| {
+            let mut last = ([u32::MAX; 4], [0.0f32; 4]);
+            for (n, bytes) in band.chunks_exact_mut(stride * sample).enumerate() {
+                let y = y0 + first + n;
+                let row = &self.px[y * stride + x0..y * stride + x1];
+                for (x, p) in (x0..).zip(row) {
+                    let a = p[3].clamp(0.0, 1.0);
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let bits = p.map(f32::to_bits);
+                    if bits != last.0 {
+                        let rgb = [p[0], p[1], p[2]].map(|v| space.encode(v / a));
+                        last = (bits, [rgb[0], rgb[1], rgb[2], a]);
+                    }
+                    for (c, v) in last.1.iter().enumerate() {
+                        depth.put(bytes, x * 4 + c, *v);
+                    }
                 }
             }
-        }
+        });
     }
 
     /// [`Surface::to_rgba_into`] for eight-bit samples, which is what a
@@ -951,12 +990,16 @@ impl Surface {
                 *codes = Some(Codes::new(space));
             }
             let codes = codes.as_ref().expect("just made");
-            let mut last = ([u32::MAX; 4], [0u8; 4]);
-            for y in b.y0 as usize..b.y1 as usize {
-                let row = y * stride + b.x0 as usize..y * stride + b.x1 as usize;
-                let bytes = &mut out[row.start * 4..row.end * 4];
-                codes.encode_row(&self.px[row], bytes, &mut last);
-            }
+            let (x0, x1, y0, y1) = (b.x0 as usize, b.x1 as usize, b.y0 as usize, b.y1 as usize);
+            let rows = &mut out[y0 * stride * 4..y1 * stride * 4];
+            par::bands(rows, stride * 4, x1 - x0, |first, band| {
+                let mut last = ([u32::MAX; 4], [0u8; 4]);
+                for (n, bytes) in band.chunks_exact_mut(stride * 4).enumerate() {
+                    let y = y0 + first + n;
+                    let row = &self.px[y * stride + x0..y * stride + x1];
+                    codes.encode_row(row, &mut bytes[x0 * 4..x1 * 4], &mut last);
+                }
+            });
         });
     }
 
@@ -991,20 +1034,30 @@ impl Surface {
         let Some(b) = self.dirty else { return };
         let table = depth.table(space);
         let stride = self.width as usize;
-        for y in b.y0 as usize..b.y1 as usize {
-            for x in b.x0 as usize..b.x1 as usize {
-                let p = self.px[y * stride + x];
-                if p[3] <= 0.0 {
-                    continue;
+        let (x0, x1, y0, y1) = (b.x0 as usize, b.x1 as usize, b.y0 as usize, b.y1 as usize);
+        let line = stride * 3 * depth.bytes();
+        par::bands(
+            &mut frame[y0 * line..y1 * line],
+            line,
+            x1 - x0,
+            |first, band| {
+                for (n, samples) in band.chunks_exact_mut(line).enumerate() {
+                    let y = y0 + first + n;
+                    for x in x0..x1 {
+                        let p = self.px[y * stride + x];
+                        if p[3] <= 0.0 {
+                            continue;
+                        }
+                        let inv = 1.0 - p[3];
+                        for (c, v) in p.iter().take(3).enumerate() {
+                            let sample = x * 3 + c;
+                            let under = table[depth.get(samples, sample)];
+                            depth.put(samples, sample, space.encode(v + under * inv));
+                        }
+                    }
                 }
-                let inv = 1.0 - p[3];
-                for (c, v) in p.iter().take(3).enumerate() {
-                    let sample = (y * stride + x) * 3 + c;
-                    let under = table[depth.get(frame, sample)];
-                    depth.put(frame, sample, space.encode(v + under * inv));
-                }
-            }
-        }
+            },
+        );
     }
 
     /// An opaque surface holding a frame encoded for `space`, three samples
@@ -1024,12 +1077,14 @@ impl Surface {
             "frame size mismatch"
         );
         let table = depth.table(space);
-        let px = (0..count)
-            .map(|i| {
+        let mut px = vec![[0.0f32; 4]; count];
+        let stride = width as usize;
+        par::bands(&mut px, stride, stride, |first, band| {
+            for (i, p) in (first * stride..).zip(band) {
                 let c = |n| table[depth.get(frame, i * 3 + n)];
-                [c(0), c(1), c(2), 1.0]
-            })
-            .collect();
+                *p = [c(0), c(1), c(2), 1.0];
+            }
+        });
         Surface {
             width,
             height,
@@ -1060,14 +1115,24 @@ impl Surface {
         );
         let Some(b) = self.dirty else { return };
         let stride = self.width as usize;
-        for y in b.y0 as usize..b.y1 as usize {
-            for x in b.x0 as usize..b.x1 as usize {
-                let p = self.px[y * stride + x];
-                for (c, v) in p.iter().take(3).enumerate() {
-                    depth.put(frame, (y * stride + x) * 3 + c, space.encode(*v));
+        let (x0, x1, y0, y1) = (b.x0 as usize, b.x1 as usize, b.y0 as usize, b.y1 as usize);
+        let line = stride * 3 * depth.bytes();
+        par::bands(
+            &mut frame[y0 * line..y1 * line],
+            line,
+            x1 - x0,
+            |first, band| {
+                for (n, samples) in band.chunks_exact_mut(line).enumerate() {
+                    let y = y0 + first + n;
+                    for x in x0..x1 {
+                        let p = self.px[y * stride + x];
+                        for (c, v) in p.iter().take(3).enumerate() {
+                            depth.put(samples, x * 3 + c, space.encode(*v));
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }
 
@@ -1586,7 +1651,13 @@ fn box_row<T: Sample>(totals: &[T], out: &mut [T], before: usize, after: usize, 
 /// Blurs a `w` by `h` plane across and then down. Samples beyond its edges
 /// count as nothing, so the caller leaves [`Blur::reach`] of room around
 /// what it wants blurred.
-fn blur_plane<T: Sample>(plane: &mut Vec<T>, w: usize, h: usize, across: &Blur, down: &Blur) {
+fn blur_plane<T: Sample + Send + Sync>(
+    plane: &mut Vec<T>,
+    w: usize,
+    h: usize,
+    across: &Blur,
+    down: &Blur,
+) {
     if across.is_nothing() && down.is_nothing() {
         return;
     }
@@ -1594,28 +1665,27 @@ fn blur_plane<T: Sample>(plane: &mut Vec<T>, w: usize, h: usize, across: &Blur, 
     match across {
         Blur::Exact(_) if across.is_nothing() => {}
         Blur::Exact(kernel) => {
-            for y in 0..h {
-                convolve_row(
-                    &plane[y * w..(y + 1) * w],
-                    &mut other[y * w..(y + 1) * w],
-                    kernel,
-                );
-            }
+            par::bands(&mut other, w, w * kernel.len(), |first, band| {
+                for (y, out) in (first..).zip(band.chunks_exact_mut(w)) {
+                    convolve_row(&plane[y * w..(y + 1) * w], out, kernel);
+                }
+            });
             std::mem::swap(plane, &mut other);
         }
         Blur::Boxes(boxes) => {
             for &(before, after) in boxes {
                 let k = 1.0 / (before + after + 1) as f32;
-                for y in 0..h {
-                    let row = &mut plane[y * w..(y + 1) * w];
-                    // Turn the row into running totals; a box is then the
-                    // difference of two of them.
-                    for x in 1..w {
-                        let previous = row[x - 1];
-                        row[x].add_scaled(previous, 1.0);
+                par::bands2(plane, w, &mut other, w, w, |_, rows, outs| {
+                    for (row, out) in rows.chunks_exact_mut(w).zip(outs.chunks_exact_mut(w)) {
+                        // Turn the row into running totals; a box is then
+                        // the difference of two of them.
+                        for x in 1..w {
+                            let previous = row[x - 1];
+                            row[x].add_scaled(previous, 1.0);
+                        }
+                        box_row(row, out, before, after, k);
                     }
-                    box_row(row, &mut other[y * w..(y + 1) * w], before, after, k);
-                }
+                });
                 std::mem::swap(plane, &mut other);
             }
         }
@@ -1623,30 +1693,40 @@ fn blur_plane<T: Sample>(plane: &mut Vec<T>, w: usize, h: usize, across: &Blur, 
     match down {
         Blur::Exact(_) if down.is_nothing() => {}
         Blur::Exact(kernel) => {
-            for y in 0..h {
-                convolve_column(plane, w, h, y, &mut other[y * w..(y + 1) * w], kernel);
-            }
+            par::bands(&mut other, w, w * kernel.len(), |first, band| {
+                for (y, out) in (first..).zip(band.chunks_exact_mut(w)) {
+                    convolve_column(plane, w, h, y, out, kernel);
+                }
+            });
             std::mem::swap(plane, &mut other);
         }
         Blur::Boxes(boxes) => {
             for &(before, after) in boxes {
                 let k = 1.0 / (before + after + 1) as f32;
-                for y in 1..h {
-                    let (above, row) = plane.split_at_mut(y * w);
-                    for (s, p) in row[..w].iter_mut().zip(&above[(y - 1) * w..]) {
-                        s.add_scaled(*p, 1.0);
-                    }
-                }
-                for y in 0..h {
-                    let last = (y + after).min(h - 1) * w;
-                    let out = &mut other[y * w..(y + 1) * w];
-                    match y.checked_sub(before + 1).map(|f| f * w) {
-                        Some(first) => {
-                            box_between(&plane[last..last + w], &plane[first..first + w], out, k)
+                // Running totals down each column: a column is its own
+                // sum, so the plane is cut upright.
+                par::columns(plane, w, |rows| {
+                    for y in 1..rows.len() {
+                        let (above, below) = rows.split_at_mut(y);
+                        for (s, p) in below[0].iter_mut().zip(above[y - 1].iter()) {
+                            s.add_scaled(*p, 1.0);
                         }
-                        None => box_from_start(&plane[last..last + w], out, k),
                     }
-                }
+                });
+                par::bands(&mut other, w, w, |from, band| {
+                    for (y, out) in (from..).zip(band.chunks_exact_mut(w)) {
+                        let last = (y + after).min(h - 1) * w;
+                        match y.checked_sub(before + 1).map(|f| f * w) {
+                            Some(first) => box_between(
+                                &plane[last..last + w],
+                                &plane[first..first + w],
+                                out,
+                                k,
+                            ),
+                            None => box_from_start(&plane[last..last + w], out, k),
+                        }
+                    }
+                });
                 std::mem::swap(plane, &mut other);
             }
         }
@@ -2032,5 +2112,42 @@ mod tests {
         // than 64 samples at once, and two passes of no more.
         assert!(blur_kernel(12.0).0.len() > 64);
         assert_eq!(blur_passes(12.0, 64).unwrap().len(), 2);
+    }
+
+    /// A frame taken in, drawn on, blurred and written back is the same
+    /// whether or not its rows are shared between threads.
+    #[test]
+    fn threads_do_not_change_a_frame() {
+        let (w, h) = (640u32, 360u32);
+        let video: Vec<u8> = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
+        let space = ColourSpace::SRGB;
+        let work = || {
+            let mut frame = Surface::from_rgb(w, h, &video, space, Depth::Eight);
+            let mut drawn = Surface::new(w, h);
+            let coverage: Vec<u8> = (0..300 * 200).map(|i| (i * 13 % 256) as u8).collect();
+            drawn.blend_mask(
+                100,
+                80,
+                300,
+                &coverage,
+                &Paint::Solid([0.5, 0.25, 0.1, 0.8]),
+            );
+            drawn.shadow_under((9, 7), [0.0, 0.0, 0.0, 0.7], 6.0, 2.5);
+            drawn.gaussian_blur(1.5, 4.0);
+            drawn.outline_under(2.0, 2.0, [0.2, 0.0, 0.0, 1.0]);
+            frame.blend(&drawn, 0.9, BlendMode::Screen);
+            frame.draw_offset(&drawn, 0.5, -40, 30, Some([0.1, 0.2, 0.3, 0.6]));
+            let mut written = video.clone();
+            frame.write_rgb(&mut written, space, Depth::Eight);
+            let mut over = video.clone();
+            drawn.composite_over_rgb(&mut over, space, Depth::Eight);
+            let mut eight = Vec::new();
+            drawn.to_rgba8_into(space, &mut eight, None);
+            drawn.clear();
+            (written, over, eight, drawn.px, frame.px)
+        };
+        let alone = par::on_one_thread(work);
+        let shared = work();
+        assert!(alone == shared);
     }
 }
