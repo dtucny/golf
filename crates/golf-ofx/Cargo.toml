@@ -1,0 +1,21 @@
+[package]
+name = "golf-ofx"
+description = "An OpenFX plugin that draws GOLF (Graphics Overlaid Layer Format) overlays, for DaVinci Resolve and other OpenFX hosts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "golf_ofx"
+# The plugin itself, and a library for the tests to load it through.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+golf-wasm = { path = "../golf-wasm" }
+
+[dev-dependencies]
+golf-core.workspace = true
+golf-render.workspace = true
