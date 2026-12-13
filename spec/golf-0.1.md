@@ -460,7 +460,17 @@ The picture of a frame depends on the time and on which link, if any, is pointed
 - Composite after decoding and after any video scaling, so graphics never pass through a video encoder.
 - A renderer that cannot support a file's declared profile shows nothing rather than a partial render, and reports why. Filters are the one exception: they never raise a file's profile, and a renderer draws the fallback its profile defines (see Filter tiers in Graphics profile).
 
-**Burn-in mode.** A renderer may also composite the overlay into the video for legacy delivery. That is the only point where GOLF content passes through a lossy encode, and it happens once, at the end of the chain.
+**Three steps of delivery.** A video with graphics can reach a viewer in three ways, each better than the one before:
+
+| Step | What the viewer gets | What it costs |
+| --- | --- | --- |
+| 1. One burned-in copy | The graphics in the picture, in one language and one aspect ratio. Without GOLF this is the only choice | Every other language or shape is a new edit and a new render, and the copies drift apart |
+| 2. Burned-in copies made from one overlay | A copy per language and aspect ratio, each rendered from the same `.gol` file over the same clean video, so they agree | The graphics still pass through a video encode, and each copy is a whole video to store and serve |
+| 3. The overlay drawn by the player | One clean video and one overlay, drawn at the screen's own resolution in the viewer's language | The player must support GOLF and have the processing power to draw it |
+
+Step 3 is what the format is for. Step 2 is its fallback, not a rival: a service that sends the overlay to players that can draw it sends a burned-in copy to a player that does not support GOLF, or whose processor cannot draw the overlay in time. Both come from the same file, so a viewer sees the same graphics either way.
+
+**Burn-in mode.** A renderer may therefore also composite the overlay into the video. That is the only point where GOLF content passes through a lossy encode, and it happens once, at the end of the chain.
 
 **Test suite.** Each test is a `.gol` file, a short reference video and expected output frames from the reference renderer. A test of live updates adds a file of updates, each with `at`. A frame passes when every pixel is within ±2 code values (8-bit) of the reference, which allows for anti-aliasing rounding differences.
 

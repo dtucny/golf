@@ -16,6 +16,14 @@ GOLF is an open format for timed vector graphics, text and images that a player 
 - Text stays text: translatable, searchable, readable by screen readers, and swappable per language without re-rendering video.
 - Rendering is deterministic: the same file looks the same in every conforming player.
 
+A video with graphics can reach a viewer in three ways, each better than the one before:
+
+1. **One burned-in copy**, in one language and one shape. Without GOLF this is the only choice.
+2. **Burned-in copies made from one overlay**: a copy per language and aspect ratio, rendered from the same `.gol` file, so they agree. `golf render` does this today.
+3. **The overlay drawn by the player**, at the screen's own resolution and in the viewer's language. This is what the format is for.
+
+The second is the fallback for the third: a viewer whose player does not support GOLF, or cannot draw it fast enough, gets a burned-in copy made from the same file.
+
 ## A taste
 
 ```xml
