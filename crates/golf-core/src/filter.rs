@@ -19,6 +19,8 @@ pub enum Filter {
     Outline { width: f64, colour: String },
     /// `blur(radius)`.
     Blur { radius: f64 },
+    /// `backdrop(radius, colour)`.
+    Backdrop { radius: f64, colour: String },
 }
 
 /// The largest shadow blur a `core` player must draw exactly, on a canvas of
@@ -107,6 +109,13 @@ impl Filter {
                     colour,
                 })
             }
+            "backdrop" => {
+                let (n, colour) = split(1)?;
+                Ok(Filter::Backdrop {
+                    radius: not_negative("radius", n[0])?,
+                    colour,
+                })
+            }
             "blur" => match args.trim().parse::<f64>() {
                 Ok(radius) if radius.is_finite() => Ok(Filter::Blur {
                     radius: not_negative("radius", radius)?,
@@ -115,7 +124,7 @@ impl Filter {
             },
             _ => Err(format!(
                 "`{name}` is not a filter; expected `shadow(dx, dy, blur, colour)`, \
-                 `outline(width, colour)` or `blur(radius)`"
+                 `outline(width, colour)`, `blur(radius)` or `backdrop(radius, colour)`"
             )),
         }
     }
@@ -126,6 +135,7 @@ impl Filter {
             Filter::Shadow { .. } => "shadow",
             Filter::Outline { .. } => "outline",
             Filter::Blur { .. } => "blur",
+            Filter::Backdrop { .. } => "backdrop",
         }
     }
 
@@ -139,6 +149,9 @@ impl Filter {
             Filter::Shadow { .. } => Profile::Vector,
             Filter::Blur { radius } if *radius == 0.0 => Profile::Core,
             Filter::Blur { .. } => Profile::Vector,
+            // With no blur it reads nothing: it is the colour in the shape.
+            Filter::Backdrop { radius, .. } if *radius == 0.0 => Profile::Core,
+            Filter::Backdrop { .. } => Profile::Full,
         }
     }
 
@@ -159,6 +172,12 @@ impl Filter {
             }),
             Filter::Blur { .. } => None,
             Filter::Outline { .. } => Some(self.clone()),
+            // A player that cannot read the picture under the overlay leaves
+            // it sharp and draws the colour alone.
+            Filter::Backdrop { colour, .. } => Some(Filter::Backdrop {
+                radius: 0.0,
+                colour: colour.clone(),
+            }),
         }
     }
 }
@@ -240,6 +259,25 @@ mod tests {
         assert_eq!(
             Filter::Blur { radius: 4.0 }.fallback(Profile::Core, 1080.0),
             None
+        );
+
+        let frosted = |radius: f64| Filter::Backdrop {
+            radius,
+            colour: "#1E293B99".into(),
+        };
+        assert_eq!(
+            Filter::parse_list("backdrop(20, #1E293B99)"),
+            Ok(vec![frosted(20.0)])
+        );
+        assert_eq!(frosted(20.0).profile(1080.0), Profile::Full);
+        assert_eq!(frosted(0.0).profile(1080.0), Profile::Core);
+        assert_eq!(
+            frosted(20.0).fallback(Profile::Vector, 1080.0),
+            Some(frosted(0.0))
+        );
+        assert_eq!(
+            frosted(20.0).fallback(Profile::Full, 1080.0),
+            Some(frosted(20.0))
         );
     }
 }

@@ -425,12 +425,16 @@ impl<'a> Checker<'a> {
                 Some(Filter::Shadow { blur, .. }) => format!(
                     "draws it with a blur of {blur}, the most a `{declared}` player must draw on this canvas"
                 ),
+                Some(Filter::Backdrop { .. }) => {
+                    "draws the colour and leaves what is under it sharp".to_string()
+                }
                 _ => "draws the item without it".to_string(),
             };
             let written = match &filter {
                 Filter::Shadow { blur, .. } => format!("a `shadow` with a blur of {blur}"),
                 Filter::Blur { radius } => format!("`blur({radius})`"),
                 Filter::Outline { .. } => "`outline`".to_string(),
+                Filter::Backdrop { radius, .. } => format!("a `backdrop` with a blur of {radius}"),
             };
             self.warning(
                 "filter-fallback",
