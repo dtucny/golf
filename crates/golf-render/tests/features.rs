@@ -606,3 +606,106 @@ fn links_are_found_where_their_items_are() {
         .collect();
     assert_eq!(all, ["https://example.org/", "#t=5s", "#plain", "#moved"]);
 }
+
+#[test]
+fn a_pointed_at_link_is_drawn_with_its_hover_style() {
+    let source = r##"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="full" frameRate="10">
+  <head>
+    <canvas width="100" height="100"/>
+    <style id="faint" opacity="0.5"/>
+    <style id="lower" transform="translate(0, 30)"/>
+    <style id="button" hoverStyle="faint"/>
+  </head>
+  <body><layer begin="0s">
+    <svg x="0" y="0" width="10" height="10" viewBox="0 0 10 10" alt="One" link="#t=1s"
+      hoverStyle="faint"><rect width="10" height="10" fill="#FFFFFF"/>
+      <animate attr="opacity" from="1" to="0.9" dur="100s"/></svg>
+    <group transform="translate(0, 20)" link="#t=2s">
+      <svg x="0" y="0" width="10" height="10" viewBox="0 0 10 10" role="decoration"
+        style="button"><rect width="10" height="10" fill="#FFFFFF"/></svg>
+      <svg x="20" y="0" width="10" height="10" viewBox="0 0 10 10" alt="Inner" link="#t=3s"
+        hoverStyle="faint"><rect width="10" height="10" fill="#FFFFFF"/></svg>
+    </group>
+    <svg x="50" y="0" width="10" height="10" viewBox="0 0 10 10" alt="Drops" link="#t=4s"
+      hoverStyle="lower"><rect width="10" height="10" fill="#FFFFFF"/></svg>
+  </layer></body>
+</golf>"##;
+    let scene = scene(source);
+    let now = Rational::ZERO;
+    let alpha = |x: u32, y: u32| scene.render(now).unwrap().pixel(x, y)[3];
+    let solid = |x: u32, y: u32| alpha(x, y) > 0.95;
+    let faint = |x: u32, y: u32| close(alpha(x, y), 0.5);
+    let point_at = |x: f32, y: f32| {
+        let area = scene.link_at(now, x, y).unwrap();
+        scene.hover(area.as_ref());
+        area.map(|a| a.link)
+    };
+
+    let idle = scene.frame_key(now).unwrap();
+    assert!(solid(5, 5) && solid(5, 25) && solid(25, 25) && solid(55, 5));
+
+    // The hover style comes before the item's own value and its animation,
+    // and nothing else changes.
+    assert_eq!(point_at(5.0, 5.0).as_deref(), Some("#t=1s"));
+    assert!(faint(5, 5) && solid(5, 25) && solid(25, 25) && solid(55, 5));
+    assert_ne!(scene.frame_key(now).unwrap(), idle);
+
+    // Pointing at a group reaches what is inside it, through a style too,
+    // but not a link of its own in there.
+    assert_eq!(point_at(5.0, 25.0).as_deref(), Some("#t=2s"));
+    assert!(solid(5, 5) && faint(5, 25) && solid(25, 25));
+    assert_eq!(point_at(25.0, 25.0).as_deref(), Some("#t=3s"));
+    assert!(solid(5, 25) && faint(25, 25));
+
+    // A hover style that moves an item leaves the link's area where it was.
+    let before = scene.links(now).unwrap();
+    assert_eq!(point_at(55.0, 5.0).as_deref(), Some("#t=4s"));
+    assert!(alpha(55, 5) < 0.05 && solid(55, 35));
+    assert_eq!(scene.links(now).unwrap(), before);
+    assert_eq!(point_at(55.0, 5.0).as_deref(), Some("#t=4s"));
+
+    // Pointing at nothing puts everything back.
+    assert_eq!(point_at(80.0, 80.0), None);
+    assert!(solid(5, 5) && solid(5, 25) && solid(25, 25) && solid(55, 5));
+    assert_eq!(scene.frame_key(now).unwrap(), idle);
+}
+
+#[test]
+fn a_hover_style_recolours_text_and_gives_it_a_box() {
+    let source = r##"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core">
+  <head><canvas width="100" height="100"/>
+    <font id="f" family="Inter" weight="400" src="fonts/Inter-Regular.woff2"/>
+    <style id="chapter" font="f" size="10" fill="#FFFFFF" hoverStyle="chapter-hot"/>
+    <style id="chapter-hot" fill="#FF0000" box="#0000FF"/></head>
+  <body><layer begin="0s"><text style="chapter" x="10" y="40" link="#t=5s">Chapter two</text></layer></body>
+</golf>"##;
+    let scene = scene(source);
+    let now = Rational::ZERO;
+    // How many pixels are mostly white, mostly red and mostly blue.
+    let count = |s: &Surface| {
+        let mut found = [0, 0, 0];
+        for y in 0..100 {
+            for x in 0..100 {
+                let p = s.pixel(x, y);
+                let kind = match (p[0] > 0.8, p[1] > 0.8, p[2] > 0.8, p[3] > 0.8) {
+                    (true, true, true, true) => 0,
+                    (true, false, false, true) => 1,
+                    (false, false, true, true) => 2,
+                    _ => continue,
+                };
+                found[kind] += 1;
+            }
+        }
+        found
+    };
+    let [white, red, blue] = count(&scene.render(now).unwrap());
+    assert!(white > 20 && red == 0 && blue == 0);
+
+    let link = scene.links(now).unwrap().pop().unwrap();
+    assert_eq!(link.label.as_deref(), Some("Chapter two"));
+    scene.hover(Some(&link));
+    let [white, red, blue] = count(&scene.render(now).unwrap());
+    assert!(white == 0 && red > 20 && blue > 200);
+    // The box is not part of where the link is followed from.
+    assert_eq!(scene.links(now).unwrap(), [link]);
+}

@@ -123,8 +123,8 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `s` | `strings` | One localised string | `key` |
 | `variant` | `head` | Overrides for another aspect ratio | `aspect`, then `<set ref attr value>` children |
 | `body` | `golf` | Timeline content | (none) |
-| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, `link`, transform |
-| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity`, `link` |
+| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, `link`, `hoverStyle`, transform |
+| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity`, `link`, `hoverStyle` |
 | `text` | `layer`, `group` | A run or block of text | `id`, `key` or inline text, `style`, `x`, `y`, `width`, `align`, `fit`, `box`, `role`, `alt` |
 | `svg` | `layer`, `group` | Inline vector graphic in the SVG profile | standard SVG attributes within the profile |
 | `image` | `layer`, `group` | Raster image | `src`, `x`, `y`, `width`, `height`, `alt` |
@@ -176,6 +176,19 @@ A track means exactly what a `keyframes` element on `transform` means that has o
 - The place a viewer follows a link from is the box round what the item draws, carried through its transforms. For a group it is the box round everything in the group. The gaps between letters are part of a text item's box.
 - An item can be followed only while it is on screen and its opacity, and that of everything it is inside, is above zero. Where two linked items overlap, the one drawn later is followed; a linked item inside a linked group is followed in preference to the group.
 - `link` is not a presentation attribute: it has no effect on a `style` or inside `defs`, and it cannot be animated.
+- `hoverStyle` names a `style` to draw a link with while the viewer points at it or has the focus on it, so that a link can show it is one:
+
+  ```xml
+  <style id="chapter" fill="#FFFFFF" hoverStyle="chapter-hot"/>
+  <style id="chapter-hot" fill="#FFD23F" box="#000000CC"/>
+  <text style="chapter" link="#chapter-2" x="96" y="200">2. Setting the float height</text>
+  ```
+
+  - While a link is pointed at, each attribute its hover style sets replaces the item's value for that attribute, whether that came from the item, its `style` or an animation. Attributes the hover style does not set are untouched. The change is immediate: there is no transition.
+  - It applies to the linked element and to everything inside it that is not a link of its own, each drawn with its own `hoverStyle` if it has one. So a linked group can recolour its text and leave its plate alone.
+  - `hoverStyle` may be written on the element or on its `style`. It cannot be animated, it has no effect inside `defs`, and it has no effect on an element that neither has a `link` nor is inside one.
+  - The place a link is followed from is worked out without hover styles, so one that moves or resizes an item does not move the link out from under the pointer.
+  - Without `hoverStyle` a link is drawn the same whether or not it is pointed at.
 - A link does nothing by itself. See Interactivity under Rendering and conformance for what a player does with it.
 
 **Blend modes.** `blend` takes `normal` (default), `multiply`, `screen`, `overlay`, `darken`, `lighten` or `add`, composited in linear light (see Graphics profile).
@@ -341,11 +354,12 @@ A conforming renderer produces output within a defined tolerance of the referenc
 A player that implements links:
 
 - Follows a link only when the viewer acts on it: a click, a tap, or a press of the select key while it has the focus. Nothing in a document can follow a link by itself.
-- Lets a viewer without a pointer reach every link on screen, in the order the items are drawn, and shows which one has the focus. How it shows the focus, and the pointer over a link, is the player's choice and is not part of the rendered picture, so it does not count towards conformance.
+- Lets a viewer without a pointer reach every link on screen, in the order the items are drawn, and shows which one has the focus.
+- Draws the link under the pointer, or the one with the focus, with its `hoverStyle`. At most one link is drawn this way at a time; if both a pointer and a focus exist, it is the one the viewer used last. Anything more the player does to show the focus or the pointer, such as a focus ring or a hand cursor, is its own choice and is not part of the rendered picture.
 - Seeks the video for a time or an element link, and hands a web address to the platform to open. It may show the address first, ask the viewer to confirm, or refuse to open addresses at all, as a player on a television might.
 - Exposes each link to the platform's accessibility API as a link, named by the item's `alt` or its text.
 
-A document's picture does not depend on links in any way, so it looks the same in a player that ignores them.
+The picture of a frame depends on the time and on which link, if any, is pointed at, and on nothing else about the viewer's input. A player that ignores links, and any player while no link is pointed at, draws every frame with no hover styles; conformance tests are rendered that way unless a test names the link pointed at.
 
 **Renderer requirements.**
 
@@ -466,7 +480,7 @@ These points were open in the first draft and are now settled.
 | --- | --- |
 | XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). The mapping between them is defined (see JSON serialisation). |
 | Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
-| Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms. A link is the `link` attribute (see Element reference and Rendering and conformance). |
+| Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms. A link is the `link` attribute, and `hoverStyle` is how it looks while pointed at (see Element reference and Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
 | Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
 | Filters | `shadow`, `outline`, `blur` and `backdrop`, in a list applied in order. What a profile must draw exactly follows what a filter costs the player, not its name, and a player draws a defined fallback for the rest instead of refusing the file (see Graphics profile). |

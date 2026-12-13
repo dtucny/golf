@@ -122,6 +122,7 @@ pub fn check(doc: &Document) -> Vec<Diagnostic> {
         times_checkable: !matches!(doc.frame_rate(), Some(Err(_))),
         out: doc.parse_diagnostics.clone(),
         needs: Vec::new(),
+        links: 0,
         regions: PREDEFINED_REGIONS.iter().map(|s| s.to_string()).collect(),
         styles: doc.styles.iter().filter_map(|s| s.id()).collect(),
         fonts: doc.fonts.iter().filter_map(|f| f.id()).collect(),
@@ -165,6 +166,8 @@ struct Checker<'a> {
     out: Vec<Diagnostic>,
     /// Features in use, with the lowest profile that includes each.
     needs: Vec<(Profile, String, Pos)>,
+    /// How many of the elements round the one being checked have a `link`.
+    links: usize,
     regions: BTreeSet<String>,
     styles: BTreeSet<&'a str>,
     fonts: BTreeSet<&'a str>,
@@ -401,6 +404,15 @@ impl<'a> Checker<'a> {
                     "`link` on a <style> has no effect; put it on the item or group to follow",
                 );
             }
+            if let Some(hover) = style.attr("hoverStyle") {
+                if !self.styles.contains(hover) {
+                    self.error(
+                        "ref",
+                        style.pos,
+                        format!("`hoverStyle` is `{hover}`, but no <style> has that id"),
+                    );
+                }
+            }
         }
     }
 
@@ -607,6 +619,28 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        let linked = e.attr("link").is_some();
+        if let Some(style) = e.attr("hoverStyle") {
+            if !self.styles.contains(style) {
+                self.error(
+                    "ref",
+                    e.pos,
+                    format!("`hoverStyle` is `{style}`, but no <style> has that id"),
+                );
+            } else if in_defs {
+                self.warning(
+                    "link",
+                    e.pos,
+                    "`hoverStyle` inside <defs> has no effect; put it on the <use>",
+                );
+            } else if !linked && self.links == 0 {
+                self.warning(
+                    "link",
+                    e.pos,
+                    "`hoverStyle` has no effect: neither this element nor one it is inside has a `link`",
+                );
+            }
+        }
         if let Some(anchor) = e.attr("anchor") {
             self.anchor(e, anchor);
         }
@@ -676,9 +710,11 @@ impl<'a> Checker<'a> {
             }
             _ => {}
         }
+        self.links += usize::from(linked);
         for child in &e.children {
             self.element(child, interval);
         }
+        self.links -= usize::from(linked);
     }
 
     fn alt(&mut self, e: &Element, in_defs: bool) {
@@ -743,6 +779,12 @@ impl<'a> Checker<'a> {
     fn link(&mut self, e: &Element, in_defs: bool) {
         if e.animations.iter().any(|a| a.attr("attr") == Some("link")) {
             self.error("link", e.pos, "`link` cannot be animated");
+        }
+        if e.animations
+            .iter()
+            .any(|a| a.attr("attr") == Some("hoverStyle"))
+        {
+            self.error("link", e.pos, "`hoverStyle` cannot be animated");
         }
         let Some(text) = e.attr("link") else { return };
         if in_defs {
