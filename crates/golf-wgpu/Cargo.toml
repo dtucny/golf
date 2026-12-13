@@ -1,0 +1,16 @@
+[package]
+name = "golf-wgpu"
+description = "Draws GOLF (Graphics Overlaid Layer Format) overlays on a graphics chip, through wgpu: Vulkan, Metal, Direct3D 12 or OpenGL"
+version.workspace = true
+edition.workspace = true
+# What wgpu asks for, which is more than the rest of the workspace does.
+rust-version = "1.87"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+golf-core.workspace = true
+golf-render.workspace = true
+# Without `webgpu`: in a browser the web player draws through WebGL, with
+# `golf-gl`, which needs no generated glue.
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "metal", "dx12", "gles", "wgsl"] }

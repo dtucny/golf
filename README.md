@@ -44,6 +44,7 @@ The second is the fallback for the third: a viewer whose player does not support
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
 | [`crates/golf-gl/`](crates/golf-gl/) | Rust library: draws a frame on a graphics chip, through OpenGL ES 2 or 3. The processor shapes and outlines; the chip blurs, composites and converts. The web player uses it, through WebGL |
+| [`crates/golf-wgpu/`](crates/golf-wgpu/) | Rust library: the same on a graphics chip through [wgpu](https://wgpu.rs/), which is Vulkan, Metal, Direct3D 12 or OpenGL, with sixteen-bit pictures between the pieces. It needs Rust 1.87 |
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-mpv/`](crates/golf-mpv/) | A plugin for the mpv player that draws a `.gol` file over the video it sits beside |
 | [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
@@ -60,7 +61,7 @@ The second is the fallback for the third: a viewer whose player does not support
 
 ## Reference tooling
 
-The reference tooling is a Cargo workspace. It needs [Rust](https://www.rust-lang.org/tools/install) 1.85 or later.
+The reference tooling is a Cargo workspace. It needs [Rust](https://www.rust-lang.org/tools/install) 1.85 or later; `golf-wgpu` needs 1.87.
 
 ```sh
 cargo test --workspace                                  # run the tests
@@ -108,6 +109,15 @@ cargo run --release -p golf-gl --example blur_cap_gl             # or -- 1920x10
 ```
 
 On a Raspberry Pi 3, whose chip takes OpenGL ES 2 only, a frame at 1080p with a shadow at the blur cap takes 20 ms that way, with the processor busy for 6 of them, against 24 ms on the processor alone. The picture is within a code value or two of the reference renderer's, not the same to the bit, and reading it back into memory costs far more than drawing it, so this is for a window or a canvas, not for a player that is handed bitmaps. A blur too wide for one pass on the chip is done in two or three, up to a box of 64 samples (32 on the Pi 3's chip); wider than that, the processor draws the item. The web player uses it, through WebGL.
+
+[`golf-wgpu`](crates/golf-wgpu/) does the same through [wgpu](https://wgpu.rs/), for a player that draws with Vulkan, Metal or Direct3D 12, on a device the player gives it:
+
+```sh
+cargo run --release -p golf-wgpu --example blur_cap_wgpu           # or -- 3840x2160
+WGPU_ADAPTER_NAME=radeon WGPU_BACKEND=dx12 cargo run --release -p golf-wgpu --example blur_cap_wgpu   # one chip of several
+```
+
+Its pictures between the pieces are sixteen-bit, so nearly every sample is the reference renderer's to the bit and the rest are within two code values; only where one picture the processor drew lies over another can a sample be as much as four out. A frame at 3840×2160 with a shadow at the cap takes 1.1 ms on a desktop graphics card (a GeForce RTX 4070 Ti), with the processor busy for 0.9 of them, against 3.7 ms on four threads of the processor alone; on the same machine's integrated chip it takes 5.1 ms, with the processor busy for 1.0. At 1080p the three are 0.7, 1.2 and 1.5 ms. So an integrated chip frees the processor more than it saves time, and a blur costs it as much as it is wide: a box of up to 256 samples is the chip's, and wider than that the processor draws the item.
 
 It is not a conformance reference yet:
 
