@@ -385,6 +385,7 @@ export class GolfPlayer {
   #drawn = null; // the rectangle on the canvas that has pixels in it
   #lastTime = -1;
   #generation = 0;
+  #preparing = null; // the newest prepare's promise
   #observer;
   #frameRequest = null;
   #closed = false;
@@ -777,10 +778,16 @@ export class GolfPlayer {
     }
   }
 
-  // Prepares the scene for the canvas's size and the language, fetching
-  // the fonts and images the module asks for, one at a time.
-  async #prepare() {
-    const generation = ++this.#generation;
+  // Prepares the scene for the canvas's size and the language. A prepare
+  // that starts while another is under way takes over from it, and both
+  // resolve when the newest has finished: the scene is drawn once, by that one.
+  #prepare() {
+    this.#preparing = this.#prepareOnce(++this.#generation);
+    return this.#preparing;
+  }
+
+  // Fetches the fonts and images the module asks for, one at a time.
+  async #prepareOnce(generation) {
     const [width, height] = this.#target();
     if (width === 0 || height === 0) return;
     const lang = encoder.encode(this.#lang);
@@ -793,7 +800,8 @@ export class GolfPlayer {
       if (result !== 2) throw new Error(`golf: ${said}`);
       if (this.#fetched.has(said)) throw new Error(`golf: ${said} could not be used`);
       const data = await this.#get(new URL(said, this.#base));
-      if (generation !== this.#generation || this.#closed) return;
+      if (this.#closed) return;
+      if (generation !== this.#generation) return this.#preparing;
       this.#fetched.add(said);
       const path = encoder.encode(said);
       this.#renderer.with(path, (p, pLen) =>

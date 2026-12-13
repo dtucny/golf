@@ -61,7 +61,7 @@ HTMLCanvasElement.prototype.getContext = function (name, options) {
 };
 window.tick = (ms = 200) => new Promise((done) => setTimeout(done, ms));
 // A player on a canvas of its own. \`taken\` takes the canvas's 2D context first.
-window.make = async (url, width, height, options, taken = false) => {
+const stand = (width, height, options, taken = false) => {
   const wrap = document.createElement("div");
   wrap.className = "wrap";
   wrap.style.cssText = "width:" + width + "px;height:" + height + "px";
@@ -71,9 +71,41 @@ window.make = async (url, width, height, options, taken = false) => {
   wrap.append(video, canvas);
   stage.append(wrap);
   const player = new GolfPlayer(renderer, video, canvas, options);
-  await player.open(url);
-  await tick(); // the first frame, and any change of size
   return { player, canvas, wrap, links: () => [...wrap.querySelectorAll("a")] };
+};
+// The same, with a document open.
+window.make = async (url, width, height, options, taken) => {
+  const made = stand(width, height, options, taken);
+  await made.player.open(url);
+  return made;
+};
+// Opens a document on a canvas that changes size while the first of the
+// document's fonts is on its way, draws a frame as soon as open() resolves,
+// and says what is on the canvas.
+window.resizedWhileOpening = async (url, width, height, options) => {
+  const made = stand(width / 2, height / 2, options);
+  const fetch = window.fetch;
+  let held = false;
+  window.fetch = async (...request) => {
+    if (!held && !String(request[0]).endsWith(".gol")) {
+      held = true;
+      made.wrap.style.cssText = "width:" + width + "px;height:" + height + "px";
+      // Observers hear of a size in the order they were made, so the
+      // player has heard by the time this one does.
+      await new Promise((measured) => new ResizeObserver(measured).observe(made.canvas));
+    }
+    return fetch(...request);
+  };
+  try {
+    await made.player.open(url);
+  } finally {
+    window.fetch = fetch;
+  }
+  made.player.draw(3);
+  const frame = grab(made);
+  made.player.close();
+  made.wrap.remove();
+  return { held, filled: compare(frame, frame).filled, width: made.canvas.width };
 };
 // The canvas's picture, colour multiplied by alpha.
 window.grab = ({ canvas }) => {
@@ -190,6 +222,14 @@ try {
   await send("Page.navigate", { url: `${site}/page.html` });
   for (let tries = 0; tries < 150 && !(await run("window.ready === true").catch(() => false)); tries++) {
     await new Promise((wait) => setTimeout(wait, 200));
+  }
+
+  // open() resolves once the scene is ready for the canvas as it is by
+  // then: a frame drawn straight after it is on the canvas.
+  for (const webgl of [false, true]) {
+    const first = await run(`resizedWhileOpening("examples/showcase.gol", 1280, 720, { webgl: ${webgl} })`);
+    const ok = first.held && first.filled > 0 && first.width === 1280;
+    check(`a frame straight after open(), ${webgl ? "the chip" : "the processor"}`, ok, first);
   }
 
   for (const webgl of [1, 2]) {
