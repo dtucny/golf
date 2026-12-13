@@ -110,6 +110,12 @@ pub(crate) fn time_attr(
         .map_err(|e| Diagnostic::error("time", pos, format!("`{name}`: {e}")))
 }
 
+/// Whether `begin` is `indefinite`: the element is never shown, or the
+/// animation never runs, until a live update gives it a time.
+pub(crate) fn is_indefinite(attrs: &Attrs) -> bool {
+    attrs.get("begin").is_some_and(|b| b.trim() == "indefinite")
+}
+
 /// Works out an element's interval inside its parent's.
 ///
 /// `begin` and `end` are relative to the parent's begin; `dur` is relative to
@@ -121,7 +127,11 @@ pub(crate) fn element_interval(
     rate: Option<FrameRate>,
 ) -> Result<Interval, Diagnostic> {
     let pos = element.pos;
-    let begin = time_attr(&element.attrs, "begin", rate, pos)?.unwrap_or(Rational::ZERO);
+    let waiting = is_indefinite(&element.attrs);
+    let begin = match waiting {
+        true => Rational::ZERO,
+        false => time_attr(&element.attrs, "begin", rate, pos)?.unwrap_or(Rational::ZERO),
+    };
     let end = time_attr(&element.attrs, "end", rate, pos)?;
     let dur = time_attr(&element.attrs, "dur", rate, pos)?;
     if end.is_some() && dur.is_some() {
@@ -141,6 +151,13 @@ pub(crate) fn element_interval(
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
+    if waiting {
+        // Not on the timeline until a live update gives it a `begin`.
+        return Ok(Interval {
+            begin: parent.begin,
+            end: Some(parent.begin),
+        });
+    }
     let interval = Interval { begin, end };
     if own_end.is_some_and(|e| e <= begin) {
         return Err(Diagnostic::error(
@@ -623,6 +640,7 @@ fn place<'a>(
     let animations = element
         .animations
         .iter()
+        .filter(|a| !is_indefinite(&a.attrs))
         .map(|a| resolve_animation(a, interval.begin, rate))
         .collect::<Result<_, _>>()?;
     out.push(Entry {

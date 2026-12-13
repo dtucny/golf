@@ -212,6 +212,9 @@ pub struct Document {
     /// The children of `<defs>`.
     pub defs: Vec<Element>,
     pub strings: Vec<StringTable>,
+    /// Strings a live update set for every language at once, by key. A
+    /// document as written has none.
+    pub shared: BTreeMap<String, String>,
     pub variants: Vec<Variant>,
     /// The `<layer>` elements of `<body>`, in document order.
     pub layers: Vec<Element>,
@@ -275,6 +278,48 @@ impl Document {
             .or_else(|| find(&self.styles, id))
             .or_else(|| find(&self.defs, id))
             .or_else(|| find(&self.layers, id))
+    }
+
+    /// The attributes of the element or animation with this id, to change.
+    pub(crate) fn attrs_mut(&mut self, id: &str) -> Option<&mut Attrs> {
+        fn find<'a>(elements: &'a mut [Element], id: &str) -> Option<&'a mut Attrs> {
+            for e in elements.iter_mut() {
+                if e.kind == ElementKind::SvgNode {
+                    continue;
+                }
+                if let Some(a) = e.animations.iter_mut().find(|a| a.attr("id") == Some(id)) {
+                    return Some(&mut a.attrs);
+                }
+                if let Some(found) = find(&mut e.children, id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        if self.element(id).is_some() {
+            return self.element_mut(id).map(|e| &mut e.attrs);
+        }
+        if let Some(found) = find(&mut self.defs, id) {
+            return Some(found);
+        }
+        find(&mut self.layers, id)
+    }
+
+    /// The animation with this id, and the element it animates.
+    pub fn animation(&self, id: &str) -> Option<(&Element, &Animation)> {
+        fn find<'a>(elements: &'a [Element], id: &str) -> Option<(&'a Element, &'a Animation)> {
+            elements.iter().find_map(|e| {
+                if e.kind == ElementKind::SvgNode {
+                    return None;
+                }
+                e.animations
+                    .iter()
+                    .find(|a| a.attr("id") == Some(id))
+                    .map(|a| (e, a))
+                    .or_else(|| find(&e.children, id))
+            })
+        }
+        find(&self.defs, id).or_else(|| find(&self.layers, id))
     }
 
     pub(crate) fn element_mut(&mut self, id: &str) -> Option<&mut Element> {

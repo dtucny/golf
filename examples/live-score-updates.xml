@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The updates one match sent to live-score.gol, as a file. In a stream each
+     <update> is a sample of its own and takes its time from the sample. -->
+<updates xmlns="urn:x-golf:0.1">
+  <!-- A reset holds every value in force: a viewer who joins here needs
+       nothing earlier. -->
+  <update at="0s" reset="true">
+    <s key="home">MNL</s>
+    <s key="away">CEB</s>
+  </update>
+
+  <!-- A goal: the score changes, and the lower third comes on. -->
+  <update at="00:00:04:00">
+    <s key="home-score">1</s>
+    <s key="lt-name">Ana Cruz</s>
+    <s key="lt-note" xml:lang="en">Goal, 12th minute</s>
+    <s key="lt-note" xml:lang="fil">Gol, ika-12 minuto</s>
+    <set ref="lower" attr="begin" value="now"/>
+  </update>
+
+  <!-- Off again: its fade starts now, and it ends when the fade has run. -->
+  <update at="00:00:08:00">
+    <set ref="lower-out" attr="begin" value="now"/>
+    <set ref="lower" attr="end" value="now+10f"/>
+  </update>
+
+  <update at="00:00:10:00">
+    <s key="period" xml:lang="en">Half time</s>
+    <s key="period" xml:lang="fil">Pahinga</s>
+  </update>
+</updates>

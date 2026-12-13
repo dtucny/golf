@@ -28,6 +28,23 @@
 // `onLink` is called before a link is followed, with `address` or `time`
 // (seconds); returning false stops it.
 //
+// Live updates: the page delivers them, however they reach it (a WebSocket,
+// server-sent events, timed metadata in the stream), and the player draws
+// frames from each one's time on with it:
+//
+//   player.update({ strings: { "home-score": "1" } });
+//   player.update({
+//     strings: { "lt-name": "Ana Cruz", "lt-note": { en: "Goal", fil: "Gol" } },
+//     set: [{ ref: "lower", attr: "begin", value: "now" }],
+//   });
+//   player.update(text);   // an <update> or <updates>, as XML or JSON text
+//
+// An update with no `at` holds from the frame on screen. `at` is a time in
+// the document's own time, as the document writes times ("00:12:03:10",
+// "723.4s"); `reset: true` puts back everything earlier updates set. An
+// update that cannot be applied throws and changes nothing. Updates are
+// kept through a resize or a change of language, and forgotten by `open`.
+//
 // Not done yet: blend modes other than `normal` need the video's pixels,
 // and are drawn as `normal`.
 
@@ -115,6 +132,30 @@ function clock(seconds) {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+// An update given as an object, as the JSON serialisation's element.
+function updateElement({ at, reset, strings = {}, set = [] }) {
+  const attrs = {};
+  if (at !== undefined && at !== null) attrs.at = String(at);
+  if (reset) attrs.reset = "true";
+  const children = [];
+  for (const [key, value] of Object.entries(strings)) {
+    const texts = typeof value === "object" && value !== null ? Object.entries(value) : [[null, value]];
+    for (const [lang, text] of texts) {
+      const s = { element: "s", attrs: lang === null ? { key } : { key, "xml:lang": lang } };
+      // The serialisation leaves `text` out when there is none.
+      if (String(text).trim() !== "") s.text = String(text);
+      children.push(s);
+    }
+  }
+  for (const { ref, attr, value } of set) {
+    children.push({ element: "set", attrs: { ref, attr, value: String(value) } });
+  }
+  const element = { element: "update", namespace: "urn:x-golf:0.1" };
+  if (Object.keys(attrs).length) element.attrs = attrs;
+  if (children.length) element.children = children;
+  return element;
+}
+
 export class GolfPlayer {
   #renderer;
   #x;
@@ -200,6 +241,24 @@ export class GolfPlayer {
   async setLanguage(lang) {
     this.#lang = lang;
     await this.#prepare();
+  }
+
+  /**
+   * Takes a live update: text holding an `<update>` or `<updates>` in
+   * either serialisation, or an object
+   * `{ at?, reset?, strings?: { key: text | { lang: text } }, set?: [{ ref, attr, value }] }`.
+   * Throws when the update cannot be applied; nothing is changed then.
+   */
+  update(update) {
+    if (!this.#base) throw new Error("golf: no document is open");
+    const text = typeof update === "string" ? update : JSON.stringify(updateElement(update));
+    // With no frame drawn yet, the update holds from where the video is.
+    const ticks = this.#lastTime >= 0 ? this.#lastTime : Math.round(this.#video.currentTime * TICKS);
+    const ok = this.#renderer.with(encoder.encode(text), (ptr, len) =>
+      this.#x.golf_update(this.#handle, ptr, len, ticks, TICKS),
+    );
+    if (!ok) throw new Error(`golf: ${this.#text()}`);
+    this.#redraw();
   }
 
   /** Moves the player to another video element showing the same programme. */

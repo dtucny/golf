@@ -278,3 +278,77 @@ fn a_json_error_names_its_line() {
         "{lines:?}"
     );
 }
+
+/// The live example's updates all apply, and a file of updates is checked
+/// against the one document given.
+#[test]
+fn updates_are_checked_against_their_document() {
+    let root = repo_root();
+    let output = golf(
+        &root,
+        &[
+            "check",
+            "examples/live-score.gol",
+            "--updates",
+            "examples/live-score-updates.xml",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{:?}", stdout(&output));
+    assert!(stdout(&output).is_empty());
+
+    let dir = scratch("updates");
+    std::fs::write(dir.join("a.gol"), VALID).unwrap();
+    std::fs::write(
+        dir.join("u.xml"),
+        r#"<updates xmlns="urn:x-golf:0.1">
+  <update at="1s"><s key="any">text</s></update>
+  <update at="2s"><set ref="nobody" attr="x" value="1"/></update>
+</updates>"#,
+    )
+    .unwrap();
+    let output = golf(&dir, &["check", "a.gol", "--updates", "u.xml"]);
+    assert_eq!(output.status.code(), Some(1));
+    let lines = stdout(&output);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("u.xml:3:"), "{lines:?}");
+    assert!(lines[0].contains("matches no element"), "{lines:?}");
+
+    // A file's updates need their own times, and one document to apply to.
+    std::fs::write(
+        dir.join("untimed.xml"),
+        r#"<update xmlns="urn:x-golf:0.1"><s key="any">text</s></update>"#,
+    )
+    .unwrap();
+    let output = golf(&dir, &["check", "a.gol", "--updates", "untimed.xml"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("needs `at`"),
+        "{}",
+        stderr(&output)
+    );
+    let output = golf(&dir, &["check", "a.gol", "a.gol", "--updates", "u.xml"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn frame_applies_updates_up_to_its_time() {
+    let root = repo_root();
+    let dir = scratch("frame-updates");
+    let png = |name: &str, time: &str, updates: bool| {
+        let out = dir.join(name);
+        let mut args = vec!["frame", "examples/live-score.gol", "-t", time, "-o"];
+        args.push(out.to_str().unwrap());
+        if updates {
+            args.extend(["--updates", "examples/live-score-updates.xml"]);
+        }
+        let output = golf(&root, &args);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        std::fs::read(out).unwrap()
+    };
+    let template = png("template.png", "5s", false);
+    let goal = png("goal.png", "5s", true);
+    let after = png("after.png", "9s", true);
+    assert_ne!(template, goal);
+    assert_ne!(goal, after, "the lower third has gone by 9 s");
+    assert!(goal.len() > after.len());
+}

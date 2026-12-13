@@ -34,6 +34,10 @@ fn cli() -> Command {
                         .value_parser(clap::value_parser!(PathBuf)),
                 )
                 .arg(
+                    render::updates_arg()
+                        .help("A file of live updates to check against the one document given"),
+                )
+                .arg(
                     Arg::new("no-resources")
                         .long("no-resources")
                         .help("Do not check that fonts and images exist on disk")
@@ -93,6 +97,7 @@ fn main() -> ExitCode {
             let files: Vec<&PathBuf> = args.get_many("files").unwrap_or_default().collect();
             check(
                 &files,
+                args.get_one::<PathBuf>("updates"),
                 !args.get_flag("no-resources"),
                 args.get_flag("quiet"),
             )
@@ -153,8 +158,29 @@ enum Outcome {
     Unreadable(String),
 }
 
-fn check(files: &[&PathBuf], resources: bool, quiet: bool) -> ExitCode {
+fn check(files: &[&PathBuf], updates: Option<&PathBuf>, resources: bool, quiet: bool) -> ExitCode {
+    if updates.is_some() && files.len() != 1 {
+        eprintln!(
+            "golf: --updates checks updates against one document; {} were given",
+            files.len()
+        );
+        return ExitCode::from(2);
+    }
     let (mut errors, mut warnings, mut unreadable) = (0usize, 0usize, 0usize);
+    if let (Some(updates), [document]) = (updates, files) {
+        match check_updates(document, updates) {
+            Err(why) => {
+                unreadable += 1;
+                eprintln!("{why}");
+            }
+            Ok(findings) => {
+                for finding in &findings {
+                    errors += 1;
+                    println!("{}:{finding}", updates.display());
+                }
+            }
+        }
+    }
     for path in files {
         match check_file(path, resources) {
             Outcome::Unreadable(why) => {
@@ -194,6 +220,23 @@ fn check(files: &[&PathBuf], resources: bool, quiet: bool) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Applies a file's updates to a document in turn, and returns why each one
+/// that a player would refuse is refused.
+fn check_updates(document: &Path, updates: &Path) -> Result<Vec<Diagnostic>, String> {
+    let updates = render::load_updates(updates)?;
+    let source = std::fs::read_to_string(document)
+        .map_err(|e| format!("{}: cannot read file: {e}", document.display()))?;
+    // A document that does not parse is reported when it is checked itself.
+    let Ok(doc) = golf_core::parse(&source) else {
+        return Ok(Vec::new());
+    };
+    let mut live = golf_core::Live::new(doc);
+    Ok(updates
+        .into_iter()
+        .filter_map(|u| live.push(u, golf_core::Rational::ZERO).err())
+        .collect())
 }
 
 fn check_file(path: &Path, resources: bool) -> Outcome {

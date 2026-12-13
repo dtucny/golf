@@ -5,13 +5,14 @@
 //! [`Surface`] in linear light, for the caller to composite over the video
 //! or encode as an image. [`Scene::render_onto`] draws straight onto a
 //! surface that already holds the video frame, which is what blend modes
-//! need.
+//! need. [`LiveScene`] does the same for a document that takes live updates.
 //!
 //! Output is encoded for the document's [`ColourSpace`]; see the `colour`
 //! module's notes for how this renderer reads the draft on colour.
 
 mod colour;
 mod image;
+mod live;
 mod project;
 mod scene;
 mod surface;
@@ -20,5 +21,6 @@ mod text;
 
 pub use colour::{linear_to_srgb, srgb_to_linear, ColourSpace, Encoding};
 pub use image::Image;
+pub use live::LiveScene;
 pub use scene::{LinkArea, RenderError, Scene, SceneOptions};
 pub use surface::{BlendMode, Bounds, Depth, Surface};

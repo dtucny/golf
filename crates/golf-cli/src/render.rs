@@ -7,7 +7,7 @@ use std::process::{Child, Command as Process, Stdio};
 
 use clap::{Arg, ArgMatches, Command};
 use golf_core::{Document, Rational, TimeValue};
-use golf_render::{ColourSpace, Depth, Encoding, Scene, SceneOptions, Surface};
+use golf_render::{ColourSpace, Depth, Encoding, LiveScene, Scene, SceneOptions, Surface};
 
 fn overlay_arg() -> Arg {
     Arg::new("file")
@@ -31,6 +31,14 @@ fn lang_arg() -> Arg {
         .help("Language of the string table to show, such as fil")
 }
 
+pub fn updates_arg() -> Arg {
+    Arg::new("updates")
+        .long("updates")
+        .value_name("FILE")
+        .help("A file of live updates to apply, each from its `at` time on")
+        .value_parser(clap::value_parser!(PathBuf))
+}
+
 fn scaler_arg() -> Arg {
     Arg::new("scaler")
         .long("scaler")
@@ -50,6 +58,7 @@ pub fn frame_command() -> Command {
              composited over it.",
         )
         .arg(overlay_arg())
+        .arg(updates_arg())
         .arg(
             Arg::new("time")
                 .short('t')
@@ -96,6 +105,7 @@ pub fn render_command() -> Command {
              Audio is copied from the input.",
         )
         .arg(overlay_arg())
+        .arg(updates_arg())
         .arg(
             Arg::new("video")
                 .long("video")
@@ -182,6 +192,35 @@ fn scene(overlay: &Overlay, width: u32, height: u32, args: &ArgMatches) -> Resul
         std::fs::read(overlay.base.join(src))
     })
     .map_err(|e| e.to_string())
+}
+
+/// Reads a file of live updates. Each must say when it holds from: nothing
+/// carries a file's updates that could give them a time.
+pub fn load_updates(path: &Path) -> Result<Vec<golf_core::Update>, String> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|e| format!("{}: cannot read file: {e}", path.display()))?;
+    let updates =
+        golf_core::parse_updates(&source).map_err(|d| format!("{}:{d}", path.display()))?;
+    if let Some(update) = updates.iter().find(|u| u.at.is_none()) {
+        return Err(format!(
+            "{}:{}: an <update> in a file needs `at`",
+            path.display(),
+            update.pos
+        ));
+    }
+    Ok(updates)
+}
+
+/// The scene with the updates of `--updates`, if any, taken.
+fn live(scene: Scene, args: &ArgMatches) -> Result<LiveScene, String> {
+    let mut live = LiveScene::new(scene);
+    if let Some(path) = args.get_one::<PathBuf>("updates") {
+        for update in load_updates(path)? {
+            live.update(update, Rational::ZERO)
+                .map_err(|d| format!("{}:{d}", path.display()))?;
+        }
+    }
+    Ok(live)
 }
 
 /// How frames of a colour space travel to and from ffmpeg.
@@ -387,7 +426,9 @@ pub fn frame(args: &ArgMatches) -> Result<(), String> {
         }
     };
 
-    let scene = scene(&overlay, width, height, args)?;
+    let mut live = live(scene(&overlay, width, height, args)?, args)?;
+    live.seek(pts).map_err(|e| e.to_string())?;
+    let scene = live.scene();
     let space = scene.colour_space();
     let Pixels { depth, .. } = pixels(space);
     let size = (width, height);
@@ -407,7 +448,7 @@ pub fn frame(args: &ArgMatches) -> Result<(), String> {
     };
     match backdrop {
         Some(mut frame) => {
-            composite(&scene, pts, &mut frame)?;
+            composite(scene, pts, &mut frame)?;
             write_png(output, size, png::ColorType::Rgb, space, depth, &frame)
         }
         None => {
@@ -494,8 +535,8 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
             "the output size {width}x{height} must be even for video encoding"
         ));
     }
-    let scene = scene(&overlay, width, height, args)?;
-    let space = scene.colour_space();
+    let mut live = live(scene(&overlay, width, height, args)?, args)?;
+    let space = live.scene().colour_space();
     check_transfer(video, &info, space);
     let Pixels {
         depth,
@@ -579,7 +620,10 @@ pub fn render(args: &ArgMatches) -> Result<(), String> {
             Err(e) => break Err(format!("reading decoded video: {e}")),
         }
         let pts = frame_time * Rational::new(count.into(), 1).expect("non-zero");
-        if let Err(e) = composite(&scene, pts, &mut frame) {
+        if let Err(e) = live.seek(pts) {
+            break Err(e.to_string());
+        }
+        if let Err(e) = composite(live.scene(), pts, &mut frame) {
             break Err(e);
         }
         if let Err(e) = frames_out.write_all(&frame) {

@@ -910,3 +910,84 @@ fn links_follow_a_pin() {
     assert_eq!(at(75.0, 75.0).as_deref(), Some("Inner"));
     assert_eq!(at(25.0, 75.0), None);
 }
+
+#[test]
+fn a_live_update_changes_the_picture_from_its_time_on() {
+    use golf_render::LiveScene;
+    let source = r##"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector" frameRate="25" timeOffset="10s">
+  <head><canvas width="100" height="100"/></head>
+  <body>
+    <layer><svg id="dot" x="0" y="0" width="50" height="100" viewBox="0 0 50 100" role="decoration"><rect id="r" width="50" height="100" fill="#FF0000"/></svg></layer>
+    <layer id="late" begin="indefinite"><svg x="50" y="0" width="50" height="100" viewBox="0 0 50 100" role="decoration"><rect width="50" height="100" fill="#0000FF"/></svg>
+      <animate attr="opacity" from="0" to="1" dur="1s"/>
+    </layer>
+  </body>
+</golf>"##;
+    let mut live = LiveScene::new(scene(source));
+    let update = |text: &str| {
+        golf_core::parse_updates(&format!(
+            r#"<update xmlns="urn:x-golf:0.1" {text}</update>"#
+        ))
+        .unwrap()
+        .remove(0)
+    };
+    let secs = Rational::from_int;
+    let draw = |live: &mut LiveScene, pts: i64| {
+        let changed = live.seek(secs(pts)).unwrap();
+        (changed, live.scene().render(secs(pts)).unwrap())
+    };
+
+    let (changed, s) = draw(&mut live, 0);
+    assert!(!changed);
+    assert!(is_red(s.pixel(25, 50)));
+    assert_eq!(s.pixel(75, 50)[3], 0.0);
+
+    // Pushed with no time while the frame at 5 s is on screen: the left
+    // half moves down from then on, and the waiting layer comes on.
+    live.update(
+        update(
+            r#"><set ref="dot" attr="y" value="50"/><set ref="late" attr="begin" value="now"/>"#,
+        ),
+        secs(5),
+    )
+    .unwrap();
+    // The document's time runs 10 s ahead of the video's, and `at` is in
+    // the document's: 18 s there is 8 s of video.
+    live.update(
+        update(r#"at="18s"><set ref="dot" attr="opacity" value="0"/>"#),
+        secs(5),
+    )
+    .unwrap();
+
+    let (changed, s) = draw(&mut live, 4);
+    assert!(!changed);
+    assert!(is_red(s.pixel(25, 20)));
+    let (changed, s) = draw(&mut live, 5);
+    assert!(changed);
+    assert_eq!(s.pixel(25, 20)[3], 0.0);
+    assert!(is_red(s.pixel(25, 80)));
+    // The layer fades in over the second after it was brought on.
+    assert_eq!(s.pixel(75, 50)[3], 0.0);
+    let (changed, s) = draw(&mut live, 7);
+    assert!(!changed);
+    assert!(is_blue(s.pixel(75, 50)));
+    let (changed, s) = draw(&mut live, 8);
+    assert!(changed);
+    assert_eq!(s.pixel(25, 80)[3], 0.0);
+    assert!(is_blue(s.pixel(75, 50)));
+
+    // Seeking back shows what was there then.
+    let (changed, s) = draw(&mut live, 2);
+    assert!(changed);
+    assert!(is_red(s.pixel(25, 20)));
+    assert_eq!(s.pixel(75, 50)[3], 0.0);
+
+    // A refused update changes nothing.
+    assert!(live
+        .update(
+            update(r#"><set ref="nobody" attr="y" value="1"/>"#),
+            secs(0)
+        )
+        .is_err());
+    assert_eq!(live.updates(), 2);
+}

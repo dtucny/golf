@@ -70,6 +70,14 @@ golf frame examples/workshop-vlog.gol -t 00:00:08:00 -o still.png
 golf render overlay.gol --video low-res.mp4 --size 1920x1080 -o out.mp4
 ```
 
+Both also take `--updates FILE`, a file of live updates to apply to the document, each from its `at` time on, and `golf check FILE --updates FILE` reports the updates a player would refuse. [`examples/live-score.gol`](examples/live-score.gol) is a template for a match, and [`examples/live-score-updates.xml`](examples/live-score-updates.xml) the updates one match sent:
+
+```sh
+golf frame examples/live-score.gol --updates examples/live-score-updates.xml -t 5s -o goal.png
+```
+
+Of the players here, the web player takes live updates; the mpv and VLC plugins, the C API and the OGraf converter do not yet, and nothing here reads or writes a live track.
+
 The renderer draws every visual feature of the three profiles in the draft: text (shaped, wrapped, aligned, shrunk to fit, with mixed left-to-right and right-to-left runs, and with a box behind it), PNG and JPEG images, inline SVG with gradients, dashed strokes, clip paths and masks, `<use>`, groups, opacity, transforms, animations, keyframes and tracks with `repeat`, the `shadow`, `outline`, `blur` and `backdrop` filters, singly or in a list, blend modes, regions, anchors, aspect variants and string tables. It composites in linear light, in the document's `colourSpace`: for `rec2020`, `rec2020-pq` and `rec2020-hlg` documents `golf render` works on 16-bit frames and writes tagged 10-bit HEVC, and `golf frame` writes 16-bit PNGs. [`examples/showcase.gol`](examples/showcase.gol) exercises most of it.
 
 The renderer also reports the links on a frame (`Scene::links` and `Scene::link_at`), for a player to follow; none of the players in this repository does yet.
@@ -125,6 +133,16 @@ await player.setLanguage("ja"); // the video carries on
 ```
 
 The player fetches the fonts and images a document names, relative to the document. Blend modes other than `normal` are drawn as `normal` for now, because they need the video's pixels.
+
+It takes live updates, which the page delivers however they reach it. One with no `at` holds from the frame on screen:
+
+```js
+player.update({ strings: { "home-score": "1" } });
+player.update({
+  strings: { "lt-name": "Ana Cruz", "lt-note": { en: "Goal", fil: "Gol" } },
+  set: [{ ref: "lower", attr: "begin", value: "now" }],
+});
+```
 
 It follows links. Over each link on screen the player keeps an invisible `<a>`, in a layer it adds after the canvas, so the browser provides the pointer, the keyboard focus with its ring, and the accessibility tree. A link to a time or an element seeks the video; a web address opens in a new tab. The link under the pointer or with the focus is drawn with its `hoverStyle`. The canvas's parent must be positioned for the layer to sit over the canvas. `new GolfPlayer(renderer, video, canvas, { links: false })` turns links off, and an `onLink` option is asked before each link is followed and can refuse it:
 

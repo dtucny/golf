@@ -93,9 +93,9 @@ impl LinkArea {
 /// aspect variant and language overrides applied, and its fonts loaded.
 pub struct Scene {
     doc: Document,
-    fonts: BTreeMap<String, Font>,
+    fonts: Rc<BTreeMap<String, Font>>,
     /// Decoded images by the `src` that names them.
-    images: BTreeMap<String, Image>,
+    images: Rc<BTreeMap<String, Image>>,
     space: ColourSpace,
     lang: String,
     width: u32,
@@ -267,8 +267,8 @@ impl Scene {
 
         Ok(Scene {
             doc,
-            fonts,
-            images,
+            fonts: Rc::new(fonts),
+            images: Rc::new(images),
             space,
             lang,
             width: options.width,
@@ -278,6 +278,39 @@ impl Scene {
             variant,
             cache: RefCell::default(),
             scratch: RefCell::default(),
+            hot: RefCell::default(),
+            zoom: Cell::new(1.0),
+        })
+    }
+
+    /// This scene for the document as a live update left it: the same size,
+    /// language, fonts and images, and `doc` in place of
+    /// [`Scene::document`]. Nothing drawn so far is kept.
+    pub fn with_document(&self, doc: Document) -> Result<Scene, RenderError> {
+        Timeline::build(&doc).map_err(RenderError::Timing)?;
+        let mut sources = Vec::new();
+        for e in doc.defs.iter().chain(&doc.layers) {
+            image_sources(e, &mut sources);
+        }
+        if let Some(src) = sources.into_iter().find(|s| !self.images.contains_key(s)) {
+            return Err(RenderError::Image {
+                src,
+                message: "the scene was not prepared with this image".into(),
+            });
+        }
+        Ok(Scene {
+            doc,
+            fonts: Rc::clone(&self.fonts),
+            images: Rc::clone(&self.images),
+            space: self.space,
+            lang: self.lang.clone(),
+            width: self.width,
+            height: self.height,
+            canvas: self.canvas,
+            canvas_size: self.canvas_size,
+            variant: self.variant.clone(),
+            cache: RefCell::default(),
+            scratch: RefCell::new(self.scratch.take()),
             hot: RefCell::default(),
             zoom: Cell::new(1.0),
         })
