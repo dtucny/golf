@@ -706,6 +706,57 @@ fn a_hover_style_recolours_text_and_gives_it_a_box() {
     scene.hover(Some(&link));
     let [white, red, blue] = count(&scene.render(now).unwrap());
     assert!(white == 0 && red > 20 && blue > 200);
-    // The box is not part of where the link is followed from.
+    // A box that is only there while the link is pointed at is not part of
+    // where it is followed from.
     assert_eq!(scene.links(now).unwrap(), [link]);
+}
+
+#[test]
+fn a_plate_is_part_of_its_link() {
+    let source = |attrs: &str| {
+        format!(
+            r##"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core">
+  <head><canvas width="100" height="100"/>
+    <font id="f" family="Inter" weight="400" src="fonts/Inter-Regular.woff2"/></head>
+  <body><layer begin="0s"><group link="#t=1s"><text font="f" size="10" fill="#FFFFFF" x="30" y="50"
+        {attrs}>Button</text></group>
+    <text font="f" size="10" fill="#FFFFFF" x="30" y="80" link="#t=2s" {attrs}>Button</text>
+    </layer></body>
+</golf>"##
+        )
+    };
+    let areas = |attrs: &str| {
+        let scene = scene(&source(attrs));
+        let links = scene.links(Rational::ZERO).unwrap();
+        // Left, top, right and bottom of the group's link, then the text's.
+        let edges = |n: usize| {
+            let c = links[n].corners;
+            [c[0].0, c[0].1, c[2].0, c[2].1]
+        };
+        (edges(0), edges(1), scene)
+    };
+    let (bare, bare_text, _) = areas("");
+    let (boxed, boxed_text, scene) = areas(r##"box="#FF0000" boxPadding="4 12""##);
+
+    // The plate reaches at least its padding beyond the glyphs, on a text
+    // item and on a group that holds one.
+    for (bare, boxed) in [(bare, boxed), (bare_text, boxed_text)] {
+        assert!(boxed[0] <= bare[0] - 12.0 && boxed[2] >= bare[2] + 12.0);
+        assert!(boxed[1] <= bare[1] - 4.0 && boxed[3] >= bare[3] + 4.0);
+    }
+    // Everywhere the plate is drawn can be followed.
+    let mut covered = 0;
+    let frame = scene.render(Rational::ZERO).unwrap();
+    for y in 0..100 {
+        for x in 0..100 {
+            let p = frame.pixel(x, y);
+            // A pixel the plate covers all of, not one on its edge.
+            if p[3] > 0.99 {
+                let at = scene.link_at(Rational::ZERO, x as f32 + 0.5, y as f32 + 0.5);
+                assert!(at.unwrap().is_some(), "{x}, {y}");
+                covered += 1;
+            }
+        }
+    }
+    assert!(covered > 1500, "{covered}");
 }
