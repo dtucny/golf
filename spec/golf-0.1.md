@@ -123,8 +123,8 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `s` | `strings` | One localised string | `key` |
 | `variant` | `head` | Overrides for another aspect ratio | `aspect`, then `<set ref attr value>` children |
 | `body` | `golf` | Timeline content | (none) |
-| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, transform |
-| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity` |
+| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, `link`, transform |
+| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity`, `link` |
 | `text` | `layer`, `group` | A run or block of text | `id`, `key` or inline text, `style`, `x`, `y`, `width`, `align`, `fit`, `box`, `role`, `alt` |
 | `svg` | `layer`, `group` | Inline vector graphic in the SVG profile | standard SVG attributes within the profile |
 | `image` | `layer`, `group` | Raster image | `src`, `x`, `y`, `width`, `height`, `alt` |
@@ -158,6 +158,25 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 - A track animates `transform` and nothing else, so `attr` may be omitted. It takes no `ease`.
 
 A track means exactly what a `keyframes` element on `transform` means that has one `<k>` for each sample, at that sample's time, with linear easing. Everything else follows from that: before the first sample the track has no effect, after the last the item keeps the last sample's transform, a frame that falls between two samples takes the straight line between them, and `repeat` works as it does for `keyframes`. A rotation is interpolated as a number, so a tracker should write angles that run on past 360 instead of wrapping to 0.
+
+**Links.** A layer, group or item may carry `link`, which says where following it takes the viewer. It takes one of three forms:
+
+| Form | Example | Following it |
+| --- | --- | --- |
+| A web address | `link="https://example.org/parts"` | Opens the address. Only `https` and `http` addresses are links |
+| A time | `link="#t=00:12:30:00"` | Seeks the video to that time. The time is a document time in any of the four forms, as `begin` on a layer is, so `timeOffset` applies to it |
+| An element | `link="#chapter-2"` | Seeks the video to the moment the layer, group or item with that id begins |
+
+```xml-fragment
+<layer id="chapter-2" begin="00:12:30:00" dur="5s">…</layer>
+<text link="#chapter-2" x="96" y="200">2. Setting the float height</text>
+```
+
+- A chapter is any layer, group or item with an `id`: a list of chapters is a list of text items that link to them. GOLF defines no separate chapter element.
+- The place a viewer follows a link from is the box round what the item draws, carried through its transforms. For a group it is the box round everything in the group. The gaps between letters are part of a text item's box.
+- An item can be followed only while it is on screen and its opacity, and that of everything it is inside, is above zero. Where two linked items overlap, the one drawn later is followed; a linked item inside a linked group is followed in preference to the group.
+- `link` is not a presentation attribute: it has no effect on a `style` or inside `defs`, and it cannot be animated.
+- A link does nothing by itself. See Interactivity under Rendering and conformance for what a player does with it.
 
 **Blend modes.** `blend` takes `normal` (default), `multiply`, `screen`, `overlay`, `darken`, `lighten` or `add`, composited in linear light (see Graphics profile).
 
@@ -317,7 +336,16 @@ A conforming renderer produces output within a defined tolerance of the referenc
 | `vector` | Inline SVG subset, gradients, `use`/`defs`, `shadow` of any blur, `blur` | Desktop, mobile and web players |
 | `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces, `backdrop` | Editing tools and high-end players |
 
-**Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. Interactivity means links and nothing more: an item may link to a web address or to a time in the video, such as the start of a chapter. GOLF does not define polls, forms or any other way to collect input. The syntax of a link is not yet written (see Open questions).
+**Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. Interactivity means links and nothing more: an item may link to a web address or to a time in the video, such as the start of a chapter (see Links in the Element reference). GOLF does not define polls, forms or any other way to collect input.
+
+A player that implements links:
+
+- Follows a link only when the viewer acts on it: a click, a tap, or a press of the select key while it has the focus. Nothing in a document can follow a link by itself.
+- Lets a viewer without a pointer reach every link on screen, in the order the items are drawn, and shows which one has the focus. How it shows the focus, and the pointer over a link, is the player's choice and is not part of the rendered picture, so it does not count towards conformance.
+- Seeks the video for a time or an element link, and hands a web address to the platform to open. It may show the address first, ask the viewer to confirm, or refuse to open addresses at all, as a player on a television might.
+- Exposes each link to the platform's accessibility API as a link, named by the item's `alt` or its text.
+
+A document's picture does not depend on links in any way, so it looks the same in a player that ignores them.
 
 **Renderer requirements.**
 
@@ -438,7 +466,7 @@ These points were open in the first draft and are now settled.
 | --- | --- |
 | XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). The mapping between them is defined (see JSON serialisation). |
 | Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
-| Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms (see Rendering and conformance). |
+| Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms. A link is the `link` attribute (see Element reference and Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
 | Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
 | Filters | `shadow`, `outline`, `blur` and `backdrop`, in a list applied in order. What a profile must draw exactly follows what a filter costs the player, not its name, and a player draws a defined fallback for the rest instead of refusing the file (see Graphics profile). |
@@ -461,7 +489,6 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 ## Open questions
 
 - **Perspective.** A `track` follows position, scale and rotation. A graphic pinned to a wall or a screen needs a corner pin, which GOLF's 2D transforms cannot express. Whether to add one is undecided.
-- **Link syntax.** How an item carries a link, how a time in the video or a chapter is named as a target, and what a player shows to say an item can be followed.
 - **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
 - **The blur cap.** A `core` player must draw a shadow blur up to 1/90 of the canvas height. The figure comes from the reference renderer on a desktop processor, where a moving line of text with a shadow at the cap takes about 1.6 ms a frame at 1080p and 7 ms at 4K. It needs measuring on television and set-top hardware before it is fixed.
 

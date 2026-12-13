@@ -23,6 +23,7 @@ mod check;
 mod diagnostic;
 mod filter;
 mod json;
+mod link;
 mod localise;
 mod model;
 mod parse;
@@ -33,6 +34,7 @@ mod tree;
 pub use check::{check, Resource, ResourceKind};
 pub use diagnostic::{Diagnostic, Severity};
 pub use filter::{core_blur_cap, Filter};
+pub use link::Link;
 pub use localise::OverrideError;
 pub use model::{
     parse_aspect, Animation, AnimationKind, Attrs, Document, Element, ElementKind, Key, Pos,

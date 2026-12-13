@@ -636,3 +636,61 @@ fn the_box_behind_text_is_checked() {
         "`boxFit` is `word`",
     );
 }
+
+#[test]
+fn links_are_checked() {
+    let body = |attrs: &str| {
+        format!(
+            r##"<layer id="intro" begin="0s" dur="2s"><text {attrs}>Hi</text></layer>
+               <layer id="part-2" begin="2s" dur="2s"><group id="inner"><text>There</text></group></layer>"##
+        )
+    };
+    for fine in [
+        r##"link="https://example.org/watch?v=1""##,
+        r##"link="#t=90s""##,
+        r##"link="#t=00:01:30:00""##,
+        r##"link="#part-2""##,
+        r##"link="#inner""##,
+        r##"link="#intro""##,
+    ] {
+        assert_eq!(findings(CORE, "", &body(fine)), [], "{fine}");
+    }
+    only(
+        &findings(CORE, "", &body(r##"link="javascript:alert(1)""##)),
+        "link",
+        "expected a web address starting `https://` or `http://`",
+    );
+    only(
+        &findings(CORE, "", &body(r##"link="#part-3""##)),
+        "link",
+        "no layer, group or item has the id `part-3`",
+    );
+    only(
+        &findings(CORE, "", &body(r##"link="#t=later""##)),
+        "link",
+        "`later` is not a time",
+    );
+    // A style is not on the timeline, so it cannot be a target.
+    only(
+        &findings(
+            CORE,
+            r##"<style id="look" size="10"/>"##,
+            &body(r##"link="#look""##),
+        ),
+        "link",
+        "no layer, group or item has the id `look`",
+    );
+    // A frame count needs the document's frame rate.
+    only(
+        &findings(r##"profile="core""##, "", &body(r##"link="#t=90f""##)),
+        "link",
+        "`link` is `#t=90f`",
+    );
+    only(
+        &findings(CORE, r##"<style id="look" link="#intro"/>"##, &body("")),
+        "link",
+        "`link` on a <style> has no effect",
+    );
+    let animated = r##"<layer><text link="#t=1s">Hi<animate attr="link" to="#t=2s" dur="1s"/></text></layer>"##;
+    only(&findings(CORE, "", animated), "link", "cannot be animated");
+}

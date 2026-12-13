@@ -550,3 +550,59 @@ fn a_box_sits_behind_text() {
     });
     assert!(white);
 }
+
+#[test]
+fn links_are_found_where_their_items_are() {
+    let source = document(
+        r#"frameRate="10""#,
+        "",
+        r##"<svg id="plain" x="10" y="10" width="20" height="10" viewBox="0 0 20 10" alt="Plain"
+              link="https://example.org/"><rect width="20" height="10" fill="#FFFFFF"/></svg>
+            <group id="moved" transform="translate(40, 50)" link="#t=5s">
+              <svg x="0" y="0" width="20" height="10" viewBox="0 0 20 10" role="decoration">
+                <rect width="20" height="10" fill="#FFFFFF"/></svg>
+              <svg x="5" y="0" width="10" height="10" viewBox="0 0 10 10" alt="Inner" link="#plain">
+                <rect width="10" height="10" fill="#FF0000"/></svg>
+            </group>
+            <svg x="70" y="70" width="20" height="20" viewBox="0 0 20 20" alt="Turned" link="#moved"
+              transform="rotate(45)" origin="centre"><rect width="20" height="20" fill="#FFFFFF"/></svg>
+            <svg x="0" y="90" width="10" height="10" viewBox="0 0 10 10" alt="Hidden" link="#t=1s"
+              opacity="0"><rect width="10" height="10" fill="#FFFFFF"/></svg>
+            <svg x="90" y="0" width="10" height="10" viewBox="0 0 10 10" alt="Later" link="#t=1s"
+              begin="5s"><rect width="10" height="10" fill="#FFFFFF"/></svg>"##,
+    );
+    let scene = scene(&source);
+    let now = Rational::ZERO;
+    let at = |x: f32, y: f32| {
+        scene
+            .link_at(now, x, y)
+            .unwrap()
+            .map(|area| (area.link, area.label))
+    };
+    let named = |link: &str, label: &str| Some((link.to_string(), Some(label.to_string())));
+
+    assert_eq!(at(20.0, 15.0), named("https://example.org/", "Plain"));
+    assert_eq!(at(20.0, 25.0), None);
+    // A group's area is the box round what is in it, where the group is.
+    assert_eq!(at(42.0, 55.0), Some(("#t=5s".to_string(), None)));
+    assert_eq!(at(42.0, 45.0), None);
+    // A linked item inside a linked group is on top of it.
+    assert_eq!(at(50.0, 55.0), named("#plain", "Inner"));
+    // A turned item's area turns with it: the corner of its box before the
+    // turn is outside, and a point beyond its old edge is inside.
+    assert_eq!(at(71.0, 71.0), None);
+    assert_eq!(at(80.0, 67.0), named("#moved", "Turned"));
+    // Nothing can be followed while it is invisible or not yet on screen.
+    assert_eq!(at(5.0, 95.0), None);
+    assert_eq!(at(95.0, 5.0), None);
+    let later = scene.link_at(Rational::from_int(6), 95.0, 5.0).unwrap();
+    assert_eq!(later.and_then(|area| area.label).as_deref(), Some("Later"));
+
+    let all: Vec<String> = scene
+        .links(now)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.link)
+        .collect();
+    assert_eq!(all, ["https://example.org/", "#t=5s", "#plain", "#moved"]);
+}

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagnostic::Diagnostic;
 use crate::filter::Filter;
+use crate::link::Link;
 use crate::model::{parse_aspect, Document, Element, ElementKind, Pos, Profile, SetOverride};
 use crate::time::{FrameRate, Rational};
 use crate::timing::{element_interval, resolve_animation, time_attr, Interval};
@@ -393,6 +394,13 @@ impl<'a> Checker<'a> {
             }
             self.presentation(style);
             self.text_box(style);
+            if style.attr("link").is_some() {
+                self.warning(
+                    "link",
+                    style.pos,
+                    "`link` on a <style> has no effect; put it on the item or group to follow",
+                );
+            }
         }
     }
 
@@ -587,6 +595,7 @@ impl<'a> Checker<'a> {
     fn element(&mut self, e: &'a Element, parent: Option<Interval>) {
         let in_defs = parent.is_none();
         self.presentation(e);
+        self.link(e, in_defs);
         self.numbers(e, &["x", "y", "width", "height"]);
         self.keyword(e, "role", &ROLES);
         if let Some(style) = e.attr("style") {
@@ -726,6 +735,36 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+        }
+    }
+
+    /// An element's `link`: a web address, a time, or an element that is on
+    /// the timeline.
+    fn link(&mut self, e: &Element, in_defs: bool) {
+        if e.animations.iter().any(|a| a.attr("attr") == Some("link")) {
+            self.error("link", e.pos, "`link` cannot be animated");
+        }
+        let Some(text) = e.attr("link") else { return };
+        if in_defs {
+            self.warning(
+                "link",
+                e.pos,
+                "`link` inside <defs> has no effect; put it on the <use>",
+            );
+        }
+        match Link::parse(text) {
+            Err(why) => self.error("link", e.pos, format!("`link` is `{text}`: {why}")),
+            Ok(Link::Element(id)) if self.doc.timed_element(id).is_none() => self.error(
+                "link",
+                e.pos,
+                format!("`link` is `{text}`, but no layer, group or item has the id `{id}`"),
+            ),
+            Ok(Link::Time(time)) if self.times_checkable => {
+                if let Err(why) = time.resolve(self.rate) {
+                    self.error("link", e.pos, format!("`link` is `{text}`: {why}"));
+                }
+            }
+            Ok(_) => {}
         }
     }
 
