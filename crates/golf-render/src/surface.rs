@@ -494,15 +494,16 @@ impl Surface {
 
     /// Draws the outline of `src` on this surface, which must be empty and
     /// the same size: every point within `rx` (across) and `ry` (down) of
-    /// the shape of `src`, in one premultiplied colour. A point takes the
-    /// greatest alpha the shape has within that distance, so the outline of
-    /// a soft edge is as soft.
+    /// the shape of `src`, in one premultiplied colour. The outline is as
+    /// strong under a faint part of the shape as under a solid one: the
+    /// shape's alpha says where its edge is, not how strong the outline is.
     pub(crate) fn draw_outline(&mut self, src: &Surface, rx: f32, ry: f32, tint: [f32; 4]) {
         debug_assert_eq!((self.width, self.height), (src.width, src.height));
         debug_assert!(self.dirty.is_none());
         let Some(b) = src.dirty else { return };
         let (rx, ry) = (rx.max(0.0), ry.max(0.0));
-        let (pad_x, pad_y) = (rx.ceil() as usize, ry.ceil() as usize);
+        // The outline's soft edge runs a pixel past its width.
+        let (pad_x, pad_y) = (rx.ceil() as usize + 1, ry.ceil() as usize + 1);
         let (bw, bh) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
         let (w, h) = (bw + 2 * pad_x, bh + 2 * pad_y);
         let stride = self.width as usize;
@@ -514,7 +515,7 @@ impl Surface {
                 *a = p[3];
             }
         }
-        let spread = dilate(&shape, w, h, rx, ry);
+        let spread = spread(&shape, w, h, rx, ry);
 
         let out = b.grown(pad_x as u32, pad_y as u32, self.width, self.height);
         let n = (out.x1 - out.x0) as usize;
@@ -957,86 +958,100 @@ fn convolve_column<T: Sample>(
     }
 }
 
-/// Spreads a `w` by `h` plane of alpha by `rx` across and `ry` down: each
-/// sample becomes the greatest value within that ellipse of it. A sample a
-/// whole pixel inside the edge of the ellipse counts in full, one on the
-/// edge in part, so that the outline's own edge is smooth.
+/// Spreads a `w` by `h` plane of alpha by `rx` across and `ry` down: the
+/// result is 1 wherever the shape is within that distance, falling to 0 over
+/// the next pixel so that the edge is smooth.
 ///
-/// The ellipse is taken a row at a time. In the row `dy` away it is a run of
-/// samples, and the greatest value in a run of fixed length, at every
-/// position along a row, takes a fixed number of steps for each sample
-/// however long the run is.
-fn dilate(src: &[f32], w: usize, h: usize, rx: f32, ry: f32) -> Vec<f32> {
-    let mut out = src.to_vec();
-    let (reach_x, reach_y) = (rx + 1.0, ry + 1.0);
-    let rows = ry.ceil() as isize;
-    let (mut full, mut part) = (vec![0.0f32; w], vec![0.0f32; w]);
-    let mut scratch = Vec::new();
-    for dy in 0..=rows as usize {
-        // How far the ellipse runs to each side in the rows `dy` away.
-        let across = reach_x * (1.0 - (dy as f32 / reach_y).powi(2)).max(0.0).sqrt();
-        let whole = across.floor() as usize;
-        let fraction = across - whole as f32;
-        if whole == 0 {
+/// It measures every sample's distance from the shape with a distance
+/// transform (Felzenszwalb and Huttenlocher's): one pass along the rows and
+/// one down the columns, whatever the distance spread. A sample the shape
+/// covers in full is at no distance. One it covers in part, as along an
+/// anti-aliased edge, stands for an edge that much short of the sample, so
+/// spreading by nothing gives the shape back.
+fn spread(src: &[f32], w: usize, h: usize, rx: f32, ry: f32) -> Vec<f32> {
+    /// Further than any sample can be.
+    const FAR: f32 = 1e20;
+    let mut squared: Vec<f32> = src
+        .iter()
+        .map(|a| {
+            if *a <= 0.0 {
+                FAR
+            } else {
+                (1.0 - a.min(1.0)).powi(2)
+            }
+        })
+        .collect();
+
+    let n = w.max(h);
+    let (mut line, mut out) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let (mut sites, mut bounds) = (vec![0usize; n], vec![0.0f32; n + 1]);
+    for row in squared.chunks_exact_mut(w) {
+        if row.iter().all(|d| *d >= FAR) {
             continue;
         }
-        for sy in 0..h {
-            let row = &src[sy * w..(sy + 1) * w];
-            if row.iter().all(|a| *a == 0.0) {
-                continue;
-            }
-            // Samples nearer than `whole` count in full; the one at `whole`
-            // counts for the fraction left over. The row above and the row
-            // below at this distance take the same.
-            running_max(row, &mut full, whole - 1, &mut scratch);
-            if fraction > 0.0 {
-                running_max(row, &mut part, whole, &mut scratch);
-                for (f, p) in full.iter_mut().zip(&part) {
-                    *f = f.max(*p * fraction);
-                }
-            }
-            let above = sy.checked_sub(dy);
-            let below = Some(sy + dy).filter(|y| *y < h && dy > 0);
-            for y in [above, below].into_iter().flatten() {
-                for (o, f) in out[y * w..(y + 1) * w].iter_mut().zip(&full) {
-                    *o = o.max(*f);
-                }
-            }
+        nearest(row, &mut out[..w], 1.0, &mut sites, &mut bounds);
+        row.copy_from_slice(&out[..w]);
+    }
+    // Distances are counted in pixels across. When the outline is wider one
+    // way than the other, a step down counts for more or less than one.
+    let down = if ry > 0.0 { rx / ry } else { 1.0 };
+    for x in 0..w {
+        for y in 0..h {
+            line[y] = squared[y * w + x];
+        }
+        if line[..h].iter().all(|d| *d >= FAR) {
+            continue;
+        }
+        nearest(
+            &line[..h],
+            &mut out[..h],
+            down * down,
+            &mut sites,
+            &mut bounds,
+        );
+        for y in 0..h {
+            squared[y * w + x] = out[y];
         }
     }
-    out
+    for d in &mut squared {
+        *d = (rx + 1.0 - d.sqrt()).clamp(0.0, 1.0);
+    }
+    squared
 }
 
-/// For each sample of `row`, the greatest value among it and the `reach`
-/// samples to each side. This is van Herk's method: the row is cut into
-/// blocks as long as the run, and any run is then the end of one block's
-/// running maximum and the start of the next one's.
-fn running_max(row: &[f32], out: &mut [f32], reach: usize, scratch: &mut Vec<f32>) {
-    if reach == 0 {
-        out.copy_from_slice(row);
-        return;
-    }
-    let (w, k) = (row.len(), 2 * reach + 1);
-    // The row with `reach` of nothing at each end, twice over: running
-    // maxima forwards within each block, then backwards.
-    let n = w + 2 * reach;
-    scratch.clear();
-    scratch.resize(2 * n, 0.0);
-    let (forward, backward) = scratch.split_at_mut(n);
-    forward[reach..reach + w].copy_from_slice(row);
-    backward[reach..reach + w].copy_from_slice(row);
-    for i in 1..n {
-        if i % k != 0 {
-            forward[i] = forward[i].max(forward[i - 1]);
+/// One line of a squared distance transform: for each sample `p`, the least
+/// of `step * (p - q)^2 + line[q]` over every sample `q`. Each `q` offers a
+/// parabola, and the answer is the lowest of them at `p`; the parabolas that
+/// are lowest somewhere are found in one pass and read off in another.
+fn nearest(line: &[f32], out: &mut [f32], step: f32, sites: &mut [usize], bounds: &mut [f32]) {
+    // Where the parabolas of `q` and `p` cross.
+    let crossing = |q: usize, p: usize| {
+        let (qf, pf) = (q as f32, p as f32);
+        ((line[q] + step * qf * qf) - (line[p] + step * pf * pf)) / (2.0 * step * (qf - pf))
+    };
+    let mut k = 0;
+    sites[0] = 0;
+    bounds[0] = f32::NEG_INFINITY;
+    bounds[1] = f32::INFINITY;
+    for q in 1..line.len() {
+        let mut at = crossing(q, sites[k]);
+        while at <= bounds[k] {
+            k -= 1;
+            at = crossing(q, sites[k]);
         }
+        k += 1;
+        sites[k] = q;
+        bounds[k] = at;
+        bounds[k + 1] = f32::INFINITY;
     }
-    for i in (0..n - 1).rev() {
-        if (i + 1) % k != 0 {
-            backward[i] = backward[i].max(backward[i + 1]);
+    k = 0;
+    for (p, o) in out.iter_mut().enumerate() {
+        while bounds[k + 1] < p as f32 {
+            k += 1;
         }
-    }
-    for (x, o) in out.iter_mut().enumerate() {
-        *o = backward[x].max(forward[x + k - 1]);
+        let q = sites[k];
+        let gap = p as f32 - q as f32;
+        *o = step * gap * gap + line[q];
     }
 }
 
@@ -1378,19 +1393,38 @@ mod tests {
     }
 
     #[test]
-    fn running_max_matches_the_plain_way() {
-        let row: Vec<f32> = (0..37).map(|i| ((i * 7919) % 13) as f32 / 13.0).collect();
-        let mut scratch = Vec::new();
-        for reach in 0..9 {
-            let mut out = vec![0.0; row.len()];
-            running_max(&row, &mut out, reach, &mut scratch);
-            for (x, got) in out.iter().enumerate() {
-                let lo = x.saturating_sub(reach);
-                let hi = (x + reach).min(row.len() - 1);
-                let want = row[lo..=hi].iter().copied().fold(0.0, f32::max);
-                assert_eq!(*got, want, "reach {reach} at {x}");
+    fn nearest_matches_the_plain_way() {
+        let line: Vec<f32> = (0..41)
+            .map(|i| match (i * 7919) % 11 {
+                0 => 0.0,
+                1 => 0.3,
+                _ => 1e20,
+            })
+            .collect();
+        for step in [1.0f32, 0.25, 4.0] {
+            let mut out = vec![0.0; line.len()];
+            let (mut sites, mut bounds) = (vec![0; line.len()], vec![0.0; line.len() + 1]);
+            nearest(&line, &mut out, step, &mut sites, &mut bounds);
+            for (p, got) in out.iter().enumerate() {
+                let want = (0..line.len())
+                    .map(|q| step * (p as f32 - q as f32).powi(2) + line[q])
+                    .fold(f32::INFINITY, f32::min);
+                assert!((got - want).abs() <= want * 1e-6, "step {step} at {p}");
             }
         }
+    }
+
+    #[test]
+    fn an_outline_is_as_strong_under_a_faint_shape() {
+        let mut faint = Surface::new(31, 31);
+        for y in 10..20 {
+            faint.blend_mask(10, y, 10, &[64; 10], &Paint::Solid([1.0; 4]));
+        }
+        let mut outline = Surface::new(31, 31);
+        outline.draw_outline(&faint, 4.0, 4.0, [1.0; 4]);
+        assert_eq!(outline.pixel(7, 15)[3], 1.0);
+        assert_eq!(outline.pixel(15, 15)[3], 1.0);
+        assert_eq!(outline.pixel(4, 15)[3], 0.0);
     }
 
     #[test]

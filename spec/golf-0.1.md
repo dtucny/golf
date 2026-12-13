@@ -174,10 +174,10 @@ Deterministic rendering is the hardest requirement and the one previous formats 
 | Filter | What it draws |
 | --- | --- |
 | `shadow(dx, dy, blur, colour)` | The item's shape in `colour`, moved by `dx` and `dy`, blurred by `blur`, under the item. A `blur` of 0 gives a hard shadow. A glow is a shadow that is not moved: `shadow(0, 0, blur, colour)` |
-| `outline(width, colour)` | Every point within `width` of the item's shape, in `colour`, under the item. A point takes the greatest alpha the shape has within that distance, so corners are round |
+| `outline(width, colour)` | Every point within `width` of the item's shape, in `colour`, under the item, so corners are round. The outline is as strong under a faint part of the item as under a solid one |
 | `blur(radius)` | The item itself, blurred by `radius` |
 
-- **The shape** of an item is its alpha: everything it draws, children included.
+- **The shape** of an item is its alpha: everything it draws, children included. For `shadow`, a part that is half transparent casts half the shadow. For `outline`, the shape is everywhere the item's alpha is above zero, and the alpha along an anti-aliased edge says where within the pixel the edge lies.
 - **Order.** Filters apply in the order written, each to the picture the one before it left. `outline(3, #000000) shadow(0, 4, 8, #00000099)` gives outlined text whose shadow is the shadow of the outline; the other order would outline the text together with its shadow.
 - **Blur.** A blur is a Gaussian with a standard deviation of half the blur, in both `shadow` and `blur`. Measured in output pixels, a standard deviation under 2 is the Gaussian itself. From 2 up it is three box blurs in a row, of the widths SVG 1.1 gives for `feGaussianBlur`, which is within a few parts in a hundred of the Gaussian and costs the same at any width. Every renderer uses the boxes, so that they agree.
 
