@@ -15,6 +15,7 @@
 mod colour;
 mod image;
 mod live;
+mod par;
 mod project;
 mod scene;
 mod surface;
@@ -29,3 +30,5 @@ pub use scene::{
     Scene, SceneOptions, Tile,
 };
 pub use surface::{BlendMode, Bounds, Depth, Surface};
+
+pub use par::{on_one_thread, threads};

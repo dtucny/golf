@@ -99,6 +99,8 @@ cargo run --release -p golf-render --example blur_cap            # or -- 1920x10
 
 In a device's browser, serve [`blur-cap.html`](crates/golf-wasm/web/blur-cap.html) with `golf_wasm.wasm` and `fonts/Inter-Bold.woff2` beside it and open it there. Each prints a table of the time a frame takes at each blur, to paste into a report.
 
+The renderer shares the rows of a picture between threads of its own: one for each processor, up to four, or as many as `GOLF_THREADS` in the environment says (`GOLF_THREADS=1` for one). The picture is the same to the bit however many there are. A frame at 1080p with a shadow at the cap takes 1.0 ms on four threads of a desktop processor against 1.6 ms on one, and 2.8 ms against 5.5 ms at 3840×2160. On the Raspberry Pi 3 it takes 19 ms against 25 ms: most of the work there is moving memory, which more threads do not make faster, and turning outlines into coverage stays on one thread. The WebAssembly module has one thread. A host that wants the other processors left alone wraps its calls in `golf_render::on_one_thread`.
+
 A player that draws straight to the screen can leave the compositing to the graphics chip with [`golf-gl`](crates/golf-gl/). The `blur_cap_gl` example times the same moving line through it:
 
 ```sh

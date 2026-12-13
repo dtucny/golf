@@ -77,8 +77,13 @@ fn main() {
     if sizes.is_empty() {
         sizes = vec![(1280, 720), (1920, 1080), (3840, 2160)];
     }
+    // `GOLF_THREADS=1` in the environment keeps the renderer to one.
+    let threads = match golf_render::threads() {
+        1 => "one thread".to_string(),
+        n => format!("{n} threads"),
+    };
     println!(
-        "{} {}, one thread, {FRAMES} frames a row",
+        "{} {}, {threads}, {FRAMES} frames a row",
         std::env::consts::ARCH,
         std::env::consts::OS
     );
