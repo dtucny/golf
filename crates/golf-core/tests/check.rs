@@ -452,3 +452,75 @@ fn an_anchor_offset_is_two_numbers() {
     assert_eq!(errors("title-safe:top-left 40"), 1);
     assert_eq!(errors("title-safe:top-left left 10"), 1);
 }
+
+#[test]
+fn tracks_are_checked() {
+    let layer = |inner: &str| format!(r#"<layer><text>Hi{inner}</text></layer>"#);
+    let track = |attrs: &str| findings(CORE, "", &layer(&format!("<track {attrs}/>")));
+    assert_eq!(track(r#"values="0,0 1,1""#), []);
+    assert_eq!(
+        track(
+            r#"attr="transform" begin="10f" rate="50" kind="matrix" values="1,0,0,1,0,0 1,0,0,1,5,5""#
+        ),
+        []
+    );
+    assert_eq!(
+        track(r#"kind="translate-scale-rotate" values="0,0,1,0 4,4,1.5,-90""#),
+        []
+    );
+    only(&track(""), "animation", "needs `values`");
+    only(
+        &track(r#"values="0,0""#),
+        "animation",
+        "at least two samples",
+    );
+    only(
+        &track(r#"values="0,0 1,1,1""#),
+        "animation",
+        "sample 2 of <track> is `1,1,1`; expected 2 numbers",
+    );
+    only(
+        &track(r#"values="0,0 1,x""#),
+        "animation",
+        "expected 2 numbers",
+    );
+    only(
+        &track(r#"kind="corner-pin" values="0,0 1,1""#),
+        "enum",
+        "`kind` is `corner-pin`",
+    );
+    only(
+        &track(r#"attr="opacity" values="0,0 1,1""#),
+        "animation",
+        "animates `transform` only",
+    );
+    only(
+        &track(r#"ease="out" values="0,0 1,1""#),
+        "animation",
+        "takes no `ease`",
+    );
+    only(
+        &track(r#"rate="0" values="0,0 1,1""#),
+        "time",
+        "`rate` is `0`",
+    );
+    // With no frame rate anywhere, the samples have no times.
+    only(
+        &findings(
+            r#"profile="core""#,
+            "",
+            &layer(r#"<track values="0,0 1,1"/>"#),
+        ),
+        "animation",
+        "needs `rate` or the document's `frameRate`",
+    );
+    only(
+        &findings(
+            CORE,
+            "",
+            &layer(r#"<track values="0,0 1,1"><k t="0s" value="0"/></track>"#),
+        ),
+        "structure",
+        "<k> is not allowed inside <track>",
+    );
+}

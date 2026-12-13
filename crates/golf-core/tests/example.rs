@@ -163,8 +163,8 @@ fn samples_the_title_fades() {
     let (fade_in, fade_out) = (&title.animations[0], &title.animations[1]);
 
     assert_eq!(fade_in.attr, "opacity");
-    assert_eq!(fade_in.points[0].value, Some("0"));
-    assert_eq!(fade_in.points[1].value, Some("1"));
+    assert_eq!(fade_in.points[0].value.as_deref(), Some("0"));
+    assert_eq!(fade_in.points[1].value.as_deref(), Some("1"));
     assert_eq!(fade_in.points[1].time, begin + frame(12));
 
     // Six frames into a twelve-frame fade is exactly half way; `out` easing
@@ -200,7 +200,11 @@ fn samples_the_lower_third_keyframes() {
     let slide = &group.animations[0];
 
     assert_eq!(slide.attr, "transform");
-    let values: Vec<_> = slide.points.iter().map(|p| p.value.unwrap()).collect();
+    let values: Vec<_> = slide
+        .points
+        .iter()
+        .map(|p| p.value.as_deref().unwrap())
+        .collect();
     assert_eq!(
         values,
         [
@@ -378,4 +382,54 @@ fn the_example_breaks_the_core_profile_in_five_places() {
             "inline SVG"
         ]
     );
+}
+
+#[test]
+fn a_track_is_keyframes_written_compactly() {
+    let document = |animation: &str| {
+        format!(
+            r#"<golf xmlns="urn:x-golf:0.1" version="0.1" profile="core" frameRate="25">
+  <head><canvas width="1920" height="1080"/></head>
+  <body><layer id="a" begin="1s" dur="10s"><text id="t">Hi{animation}</text></layer></body>
+</golf>"#
+        )
+    };
+    let track = parse(&document(
+        r#"<track begin="50f" kind="translate-scale-rotate" values="0,0,1,0 10,5,2,45 20,10,3,90"/>"#,
+    ))
+    .unwrap();
+    let keyframes = parse(&document(
+        r#"<keyframes attr="transform">
+             <k t="50f" value="translate(0, 0) rotate(0) scale(1)"/>
+             <k t="51f" value="translate(10, 5) rotate(45) scale(2)"/>
+             <k t="52f" value="translate(20, 10) rotate(90) scale(3)"/>
+           </keyframes>"#,
+    ))
+    .unwrap();
+    let (track, keyframes) = (
+        Timeline::build(&track).unwrap(),
+        Timeline::build(&keyframes).unwrap(),
+    );
+    let (a, b) = (
+        &track.entry("t").unwrap().animations[0],
+        &keyframes.entry("t").unwrap().animations[0],
+    );
+    assert_eq!(a.attr, "transform");
+    assert_eq!(a.points, b.points);
+    // The layer begins at 1s and the track 50 frames into it: 3s.
+    assert_eq!(a.points[0].time, r(3, 1));
+    assert_eq!(a.points[2].time, r(77, 25));
+    assert_eq!(a.phase(r(2, 1)), Phase::Before);
+    assert_eq!(a.phase(r(4, 1)), Phase::After);
+
+    // A track's own rate spaces its samples; `begin` stays in document frames.
+    let doubled = parse(&document(
+        r#"<track begin="50f" rate="50" values="0,0 10,5 20,10"/>"#,
+    ))
+    .unwrap();
+    let doubled = Timeline::build(&doubled).unwrap();
+    let points = &doubled.entry("t").unwrap().animations[0].points;
+    assert_eq!(points[0].time, r(3, 1));
+    assert_eq!(points[1].time, r(151, 50));
+    assert_eq!(points[1].value.as_deref(), Some("translate(10, 5)"));
 }

@@ -20,7 +20,7 @@ This is a working draft (v0.1). Element names, attribute names and the namespace
 
 - Replacing subtitle formats for plain dialogue captions. GOLF can carry captions, but TTML/IMSC and WebVTT remain the right choice for simple subtitles.
 - A full SVG 1.1 or CSS implementation. GOLF defines a strict subset (see Graphics profile).
-- Requiring interactivity. GOLF will support it (buttons, links, branching) as an optional feature that players may choose not to implement; see Rendering and conformance.
+- Requiring interactivity. GOLF will support links, to a web address or to a time in the video, as an optional feature that players may choose not to implement; see Rendering and conformance. Polls, forms and other input handling are out of scope.
 
 ## Prior art
 
@@ -131,12 +131,33 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `use` | `layer`, `group` | Instance of a `defs` graphic | `href`, `x`, `y`, `transform` |
 | `animate` | any visual element | Tween one attribute | `attr`, `from`, `to`, `begin`, `dur`, `ease`, `repeat` |
 | `keyframes` | any visual element | Multi-point animation of one attribute | `attr`, `ease`; children `<k t value ease>` |
+| `track` | any visual element | A transform sampled at every frame, as a motion tracker writes it | `values`, `kind`, `begin`, `rate`, `repeat` |
 
 **Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
 
 **Spelling.** Names and keywords use English spelling, which is the primary form: `colourSpace`, `centre`, and `colour` wherever it appears in a name. The American spelling (`colorSpace`, `center`, `color`) is an accepted alternative that readers must treat as identical. Tools that write GOLF should emit the English form.
 
 **Easing.** `ease` takes `linear`, `in`, `out`, `in-out`, `step-start`, `step-end` or `cubic-bezier(x1,y1,x2,y2)`, matching CSS definitions.
+
+**Tracks.** A `track` attaches an item to something that moves in the video. It carries one sample for each frame, which is what a motion tracker produces, in one attribute instead of one element for each frame:
+
+```xml-fragment
+<track begin="120f" kind="translate" values="812,340 815,338 819,335 824,331"/>
+```
+
+- `values` holds the samples, separated by white space. A sample is a fixed count of numbers separated by commas, with no white space inside it. There must be at least two samples.
+- `kind` says what the numbers of a sample are:
+
+  | `kind` | Numbers in a sample | The transform it stands for |
+  | --- | --- | --- |
+  | `translate` (default) | `x,y` | `translate(x, y)` |
+  | `translate-scale-rotate` | `x,y,scale,degrees` | `translate(x, y) rotate(degrees) scale(scale)` |
+  | `matrix` | `a,b,c,d,e,f` | `matrix(a, b, c, d, e, f)` |
+
+- The first sample is at `begin`, which is relative to the element as in `animate` and defaults to 0. Each sample after it is one frame later. The frame is one at the document's `frameRate`, or at the track's own `rate` when the tracked footage ran at a different rate; `rate` takes the same rational form as `frameRate`.
+- A track animates `transform` and nothing else, so `attr` may be omitted. It takes no `ease`.
+
+A track means exactly what a `keyframes` element on `transform` means that has one `<k>` for each sample, at that sample's time, with linear easing. Everything else follows from that: before the first sample the track has no effect, after the last the item keeps the last sample's transform, a frame that falls between two samples takes the straight line between them, and `repeat` works as it does for `keyframes`. A rotation is interpolated as a number, so a tracker should write angles that run on past 360 instead of wrapping to 0.
 
 **Blend modes.** `blend` takes `normal` (default), `multiply`, `screen`, `overlay`, `darken`, `lighten` or `add`, composited in linear light (see Graphics profile).
 
@@ -250,11 +271,11 @@ A conforming renderer produces output within a defined tolerance of the referenc
 
 | Profile | Adds | Target players |
 | --- | --- | --- |
-| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, anchors, string tables | Any player, including TVs and set-top boxes |
+| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables | Any player, including TVs and set-top boxes |
 | `vector` | Inline SVG subset, gradients, `use`/`defs`, filters (`shadow` and `blur`) | Desktop, mobile and web players |
 | `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
 
-**Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. The interactive elements themselves are not yet defined (see Open questions).
+**Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. Interactivity means links and nothing more: an item may link to a web address or to a time in the video, such as the start of a chapter. GOLF does not define polls, forms or any other way to collect input. The syntax of a link is not yet written (see Open questions).
 
 **Renderer requirements.**
 
@@ -375,8 +396,10 @@ These points were open in the first draft and are now settled.
 | --- | --- |
 | XML or JSON | Both. XML is the default and the form `.gol` means; `.golx` and `.golj` name the XML and JSON serialisations explicitly (see Packaging). The mapping between them is defined (see JSON serialisation). |
 | Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
-| Interactivity | In scope as an optional feature that players may choose not to implement (see Rendering and conformance). |
-| Live streaming | GOLF will support live graphics such as scores and tickers. The mechanism is still to be designed (see Open questions). |
+| Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms (see Rendering and conformance). |
+| Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
+| Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
+| Filter tiers | A filter's profile follows what it costs the player, not its name. One function serves every tier, and a player that cannot draw a filter as written draws a defined fallback instead of refusing the file (see Filter tiers). |
 | Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |
 
 ## Name and registration
@@ -388,31 +411,42 @@ Clashes with existing uses of the name and extensions should be checked early, b
 - `.gol` is listed in one file-extension database with no program or format attached to it.
 - No other graphics or video format named GOLF.
 
-This was a web search and a registry lookup, not a trademark search. Registration itself has not started.
+This was a web search and a registry lookup, not a trademark search. Still to do:
+
+- Run a fuller clash check, including trademarks.
+- Register the media types with IANA.
 
 ## Open questions
 
-- **Motion tracking.** Attaching graphics to moving objects needs per-frame transforms. Is a dense `keyframes` track enough, or does GOLF need a compact `track` element? Undecided.
-- **Interactivity design.** Which interactive elements GOLF defines (links, chapter buttons, polls), how a document declares that it uses them, and how they degrade in a player that does not implement them.
-- **Live updates.** Segmented mode handles adaptive streaming, but live graphics need a way to update content without a new segment.
-- **Registration.** Run a fuller clash check, including trademarks, then register the media types with IANA.
-- **Filter tiers.** Which filters GOLF defines, and which profile each belongs to. See below.
+- **Perspective.** A `track` follows position, scale and rotation. A graphic pinned to a wall or a screen needs a corner pin, which GOLF's 2D transforms cannot express. Whether to add one is undecided.
+- **Link syntax.** How an item carries a link, how a time in the video or a chapter is named as a target, and what a player shows to say an item can be followed.
+- **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
+- **Filters.** The list of filters and their fallbacks is not final. See below.
 
 ### Filter tiers
 
-Today both filters, `shadow` and `blur`, need the `vector` profile. That leaves `core` with no way to keep text readable over video, and it treats a hard shadow the same as a wide blur. The proposal is to assign each filter to a profile by what it costs the player, not by its name.
+Today both filters, `shadow` and `blur`, need the `vector` profile. That leaves `core` with no way to keep text readable over video, and it treats a hard shadow the same as a wide blur. Each filter is instead assigned to a profile by what it costs the player, not by its name.
 
-| Cost class | What the player must do | Proposed profile | Filters |
+| Cost class | What the player must do | Profile | Filters |
 | --- | --- | --- | --- |
-| Redraw | Draw the shape again, offset and recoloured, with no extra buffer | `core` | A shadow with no blur; possibly a text outline |
+| Redraw | Draw the shape again, offset and recoloured, with no extra buffer | `core` | A shadow with no blur; a text outline |
 | One bounded blur | One off-screen buffer and a blur with a capped radius | `core`, if the cap suits TV and set-top hardware | A blurred shadow up to the cap |
-| Unbounded or multi-pass | Large blurs, or several passes or buffers | `vector` | A shadow of any radius, `blur(radius)` on a whole element, several shadows on one item, glow, inner shadow |
-| Reads the video | The filter's input includes the picture underneath | `full` | Backdrop blur (a frosted-glass lower third), colour adjustment of the backdrop, content-aware shadows |
+| Unbounded or multi-pass | Large blurs, or several passes or buffers | `vector` | A shadow of any radius, `blur(radius)` on a whole element |
+| Reads the video | The filter's input includes the picture underneath | `full` | Backdrop blur (a frosted-glass lower third) |
+
+Decided:
+
+- **One name.** There is one `shadow` function, not one for each tier. The profile a document needs follows from the values it uses, and an animated value counts at its largest.
+- **Managed degradation.** A player that cannot draw a filter as written draws that filter's fallback instead of refusing the file: a `core` player draws a blur above the cap at the cap, for example. Each filter's definition will state its fallback, so that two players of the same profile still agree. This is an exception to the rule that a renderer shows nothing when it cannot support a file's profile; without it, one wide shadow would make a whole document unplayable on a television.
+- **Text outline.** GOLF will add `outline(width, colour)`, in `core`. With a hard shadow, it is the cheap way to keep text readable over video.
+- **Several filters on one item.** An item may carry a list of filters, so that text can have an outline and a shadow together, which is the usual look for captions.
+- **No glow function.** A glow is a shadow with no offset: `shadow(0, 0, blur, colour)`.
+- **Left out.** Bevel, emboss, inner shadow and inner glow, which few graphics use now, and filters that act on the video and not on the overlay, such as chroma key, colour correction and sharpening.
+- **Content-aware shadows.** Out of scope. A shadow that follows scene depth or lighting depends on analysing the video.
 
 Undecided:
 
-- **Value or name.** Whether one `shadow` function changes profile with its blur argument, so that a validator reads the value and an animated blur counts at its largest, or whether each tier gets its own function name.
-- **The cap.** The largest blur radius allowed in `core`, and whether it is in canvas units or relative to text size.
-- **Text outline.** Whether to add an outline filter. With a hard shadow, it is the cheap way to keep text readable over video.
-- **Which other filters to add.** The list must stay closed, and each filter needs an exact definition, or rendering stops being deterministic.
-- **Content-aware shadows.** A shadow that follows scene depth or lighting depends on analysing the video. Players only agree if the result of that analysis is carried in the file, which is the same problem as motion tracking.
+- **The cap.** The largest blur radius allowed in `core`, and whether it is in canvas units or relative to text size. It needs measuring on real players first.
+- **Backdrop blur.** It is wanted, but its cost is not known. A player that draws the overlay on a plane of its own, as subtitle renderers and television hardware do, cannot read the video underneath at all. With managed degradation the fallback could be a plain fill that the author chooses. To be settled once the impact on each kind of player is measured.
+- **A box behind text.** Captions often sit on a plate sized to the text. That is a property of `text`, not a filter, and is not yet defined.
+- **Exact definitions.** The list must stay closed, and each filter needs an exact definition and fallback, or rendering stops being deterministic.

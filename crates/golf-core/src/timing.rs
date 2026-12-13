@@ -5,6 +5,8 @@
 //! Interpolating animated values is left to the renderer. This module reports
 //! which animation applies and its eased progress.
 
+use std::borrow::Cow;
+
 use crate::diagnostic::Diagnostic;
 use crate::model::{Animation, AnimationKind, Attrs, Document, Element, Pos};
 use crate::time::{FrameRate, Rational, TimeValue};
@@ -188,8 +190,10 @@ impl Repeat {
 pub struct Point<'a> {
     pub time: Rational,
     /// The attribute's value at this point. `None` for an `<animate>` with no
-    /// `from`, which starts from the attribute's own value.
-    pub value: Option<&'a str>,
+    /// `from`, which starts from the attribute's own value. Borrowed from the
+    /// document, except for a `<track>`, whose values are built from its
+    /// samples.
+    pub value: Option<Cow<'a, str>>,
     /// The easing of the segment that starts at this point.
     pub ease: Ease,
 }
@@ -257,10 +261,20 @@ pub(crate) fn resolve_animation<'a>(
     let tag = match animation.kind {
         AnimationKind::Animate => "animate",
         AnimationKind::Keyframes => "keyframes",
+        AnimationKind::Track => "track",
     };
-    let attr = animation
-        .attr("attr")
-        .ok_or_else(|| Diagnostic::error("animation", pos, format!("<{tag}> needs `attr`")))?;
+    let attr = match (animation.kind, animation.attr("attr")) {
+        (_, Some(attr)) => attr,
+        // A track only ever drives the transform, so it need not say so.
+        (AnimationKind::Track, None) => "transform",
+        (_, None) => {
+            return Err(Diagnostic::error(
+                "animation",
+                pos,
+                format!("<{tag}> needs `attr`"),
+            ))
+        }
+    };
     let ease_of = |text: Option<&str>, pos: Pos| -> Result<Option<Ease>, Diagnostic> {
         text.map(|s| {
             Ease::parse(s)
@@ -289,12 +303,12 @@ pub(crate) fn resolve_animation<'a>(
             vec![
                 Point {
                     time: start,
-                    value: animation.attr("from"),
+                    value: animation.attr("from").map(Cow::Borrowed),
                     ease: default_ease,
                 },
                 Point {
                     time: start + dur,
-                    value: Some(to),
+                    value: Some(Cow::Borrowed(to)),
                     ease: default_ease,
                 },
             ]
@@ -324,12 +338,13 @@ pub(crate) fn resolve_animation<'a>(
                 }
                 points.push(Point {
                     time,
-                    value: Some(value),
+                    value: Some(Cow::Borrowed(value)),
                     ease: ease_of(key.attr("ease"), key.pos)?.unwrap_or(default_ease),
                 });
             }
             points
         }
+        AnimationKind::Track => track_points(animation, attr, owner_begin, rate)?,
     };
     let repeat = match animation.attr("repeat") {
         None => Repeat::Count(1),
@@ -349,6 +364,125 @@ pub(crate) fn resolve_animation<'a>(
         attr,
         points,
     })
+}
+
+/// How a `<track>` turns the numbers of one sample into a transform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackKind {
+    Translate,
+    TranslateScaleRotate,
+    Matrix,
+}
+
+impl TrackKind {
+    fn parse(s: &str) -> Option<TrackKind> {
+        match s.trim() {
+            "translate" => Some(TrackKind::Translate),
+            "translate-scale-rotate" => Some(TrackKind::TranslateScaleRotate),
+            "matrix" => Some(TrackKind::Matrix),
+            _ => None,
+        }
+    }
+
+    /// How many numbers one sample holds.
+    fn numbers(self) -> usize {
+        match self {
+            TrackKind::Translate => 2,
+            TrackKind::TranslateScaleRotate => 4,
+            TrackKind::Matrix => 6,
+        }
+    }
+
+    /// The transform one sample stands for. The numbers are written as the
+    /// author wrote them.
+    fn value(self, n: &[&str]) -> String {
+        match self {
+            TrackKind::Translate => format!("translate({}, {})", n[0], n[1]),
+            TrackKind::TranslateScaleRotate => {
+                format!(
+                    "translate({}, {}) rotate({}) scale({})",
+                    n[0], n[1], n[3], n[2]
+                )
+            }
+            TrackKind::Matrix => format!("matrix({})", n.join(", ")),
+        }
+    }
+}
+
+/// The points of a `<track>`: one for each sample, a frame apart, with linear
+/// easing between them. This is the whole meaning of a track: it is a
+/// `<keyframes>` element written compactly.
+fn track_points<'a>(
+    animation: &'a Animation,
+    attr: &str,
+    owner_begin: Rational,
+    rate: Option<FrameRate>,
+) -> Result<Vec<Point<'a>>, Diagnostic> {
+    let pos = animation.pos;
+    let error = |message: String| Diagnostic::error("animation", pos, message);
+    if attr != "transform" {
+        return Err(error(format!(
+            "<track> animates `transform` only, not `{attr}`"
+        )));
+    }
+    if let Some(ease) = animation.attr("ease") {
+        return Err(error(format!(
+            "<track> takes no `ease` (found `{ease}`); its samples are joined by straight lines"
+        )));
+    }
+    let kind = match animation.attr("kind") {
+        None => TrackKind::Translate,
+        Some(text) => TrackKind::parse(text).ok_or_else(|| {
+            Diagnostic::error(
+                "enum",
+                pos,
+                format!(
+                    "`kind` is `{text}`; expected `translate`, `translate-scale-rotate` or `matrix`"
+                ),
+            )
+        })?,
+    };
+    // `begin` counts frames at the document's rate, like every other time;
+    // only the spacing of the samples follows the track's own `rate`.
+    let begin = time_attr(&animation.attrs, "begin", rate, pos)?.unwrap_or(Rational::ZERO);
+    let rate = match animation.attr("rate") {
+        Some(text) => FrameRate::parse(text)
+            .map_err(|e| Diagnostic::error("time", pos, format!("`rate` is `{text}`: {e}")))?,
+        None => rate.ok_or_else(|| {
+            error(
+                "<track> has one sample for each frame, so it needs `rate` or the document's `frameRate`"
+                    .to_string(),
+            )
+        })?,
+    };
+    let values = animation
+        .attr("values")
+        .ok_or_else(|| error("<track> needs `values`".to_string()))?;
+    let start = owner_begin + begin;
+    let mut points = Vec::new();
+    for (index, sample) in values.split_whitespace().enumerate() {
+        let numbers: Vec<&str> = sample.split(',').collect();
+        let well_formed = numbers.len() == kind.numbers()
+            && numbers
+                .iter()
+                .all(|n| n.parse::<f64>().is_ok_and(f64::is_finite));
+        if !well_formed {
+            return Err(error(format!(
+                "sample {} of <track> is `{sample}`; expected {} numbers separated by commas",
+                index + 1,
+                kind.numbers()
+            )));
+        }
+        points.push(Point {
+            time: start + rate.frame_time(index as u64),
+            value: Some(Cow::Owned(kind.value(&numbers))),
+            ease: Ease::Linear,
+        });
+    }
+    if points.len() < 2 {
+        return Err(error("<track> needs at least two samples".to_string()));
+    }
+    Ok(points)
 }
 
 /// A layer, group or item placed on the timeline.
