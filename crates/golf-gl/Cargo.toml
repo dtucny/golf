@@ -10,10 +10,12 @@ repository.workspace = true
 [dependencies]
 golf-core.workspace = true
 golf-render.workspace = true
-glow = "0.16"
 
-# A context with no window, for tests, benchmarks and players without one.
-# The libraries are found when the program runs, not when it is built.
+# In a WebAssembly module the calls are the page's to make: see `web.rs`.
+# `egl` gives a context with no window, for tests, benchmarks and players
+# without one; its libraries are found when the program runs, not when it
+# is built.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+glow = "0.16"
 khronos-egl = { version = "6", features = ["dynamic"] }
 libloading = "0.8"

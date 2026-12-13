@@ -248,6 +248,7 @@ name = "golf-wasm"
 version = "0.1.0"
 dependencies = [
  "golf-core",
+ "golf-gl",
  "golf-render",
 ]
 

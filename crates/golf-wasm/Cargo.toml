@@ -14,3 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 golf-core.workspace = true
 golf-render.workspace = true
+
+# In the browser the graphics chip composites, through WebGL.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+golf-gl = { path = "../golf-gl", version = "0.1.0" }

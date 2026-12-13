@@ -20,10 +20,15 @@
 //! pins, inline SVG, images, and blurs wider than the chip can take) arrives
 //! in it as pictures the reference renderer drew, so every document is
 //! drawn; only how much the chip saves differs. HDR documents are refused.
+//!
+//! The context is `glow`'s. In a WebAssembly module it is [`web::Context`]
+//! instead, which hands each call to the page to make on a WebGL context,
+//! so that the module needs no generated glue.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 use glow::HasContext;
 use golf_core::Rational;
 use golf_render::{
@@ -32,6 +37,18 @@ use golf_render::{
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod egl;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+
+// In a WebAssembly module the calls go to the page: see `web`.
+#[cfg(target_arch = "wasm32")]
+use web as glow;
+
+/// The OpenGL context a compositor draws with: `glow`'s, or in a
+/// WebAssembly module [`web::Context`].
+pub type Context = glow::Context;
+/// A framebuffer of that context.
+pub type Framebuffer = glow::Framebuffer;
 
 /// Why a frame could not be drawn.
 #[derive(Debug)]
@@ -67,7 +84,7 @@ impl From<RenderError> for GlError {
 pub struct Output {
     /// The framebuffer to draw on, of the scene's size: `None` for the
     /// context's own, which is the window or the canvas.
-    pub framebuffer: Option<glow::Framebuffer>,
+    pub framebuffer: Option<Framebuffer>,
     /// Whether the picture's top row is the framebuffer's last, as it is
     /// for a window or a canvas.
     pub flip_y: bool,
@@ -274,7 +291,7 @@ vec3 encode(vec3 c) {
 impl Compositor {
     /// Takes a context that is current on this thread, and stays so
     /// whenever the compositor is used.
-    pub fn new(gl: glow::Context) -> Result<Compositor, GlError> {
+    pub fn new(gl: Context) -> Result<Compositor, GlError> {
         // SAFETY: the caller's context is current; every call below is an
         // ordinary OpenGL call on objects this function makes.
         unsafe {
@@ -430,7 +447,7 @@ impl Compositor {
     }
 
     /// The context, for the caller to make its own framebuffers with.
-    pub fn gl(&self) -> &glow::Context {
+    pub fn gl(&self) -> &Context {
         &self.gl
     }
 

@@ -43,7 +43,7 @@ The second is the fallback for the third: a viewer whose player does not support
 | [`examples/`](examples/) | Example `.gol` documents, with the fonts and images they use |
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
-| [`crates/golf-gl/`](crates/golf-gl/) | Rust library: draws a frame on a graphics chip, through OpenGL ES 2 or 3. The processor shapes and outlines; the chip blurs, composites and converts. No player uses it yet |
+| [`crates/golf-gl/`](crates/golf-gl/) | Rust library: draws a frame on a graphics chip, through OpenGL ES 2 or 3. The processor shapes and outlines; the chip blurs, composites and converts. The web player uses it, through WebGL |
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-mpv/`](crates/golf-mpv/) | A plugin for the mpv player that draws a `.gol` file over the video it sits beside |
 | [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
@@ -141,7 +141,7 @@ tools/gopro-gpmf2gol/gopro-gpmf2gol.py GOPR0001.MP4 -o ride.gol --title "Morning
 
 ## In the browser
 
-[`crates/golf-wasm/`](crates/golf-wasm/) builds the renderer as a WebAssembly module of about 2 MB (720 KB gzipped, using 128-bit SIMD), with no generated glue. [`golf-player.js`](crates/golf-wasm/web/golf-player.js) is the other half: it draws a document on a canvas laid over a `<video>`, frame by frame, at the resolution of the screen.
+[`crates/golf-wasm/`](crates/golf-wasm/) builds the renderer as a WebAssembly module of about 2.1 MB (810 KB gzipped, using 128-bit SIMD), with no generated glue. [`golf-player.js`](crates/golf-wasm/web/golf-player.js) is the other half: it draws a document on a canvas laid over a `<video>`, frame by frame, at the resolution of the screen.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -158,6 +158,18 @@ await player.setLanguage("ja"); // the video carries on
 ```
 
 The player fetches the fonts and images a document names, relative to the document. Blend modes other than `normal` are drawn as `normal` for now, because they need the video's pixels.
+
+The graphics chip composites the frames where the browser has WebGL 2, or WebGL 1 with its `EXT_sRGB` extension, through [`golf-gl`](crates/golf-gl/): the processor then shapes the text and the outlines, and the chip blurs, tints and puts the picture on the canvas. The picture is the same to within a code value or two. `player.gpu` is what the chip says it is, or `null` when the processor draws the whole picture, which it does where there is no such WebGL, for an HDR document, on a canvas the page has already taken a `"2d"` context from, and when asked to:
+
+```js
+const player = new GolfPlayer(renderer, video, canvas, { webgl: false });
+```
+
+A page that instantiates the module itself gives it the imports it asks for under `golf_gl`, which are the WebGL calls: `GolfRenderer.load` does. [`tests/browser.mjs`](crates/golf-wasm/tests/browser.mjs) checks the player in a Chromium-based browser, with and without the chip:
+
+```sh
+node crates/golf-wasm/tests/browser.mjs /path/to/chrome
+```
 
 It takes live updates, which the page delivers however they reach it. One with no `at` holds from the frame on screen:
 
