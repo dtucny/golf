@@ -1,13 +1,13 @@
 # GOLF: Graphics Overlaid Layer Format
 
-GOLF is an open XML format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
+GOLF is an open format for timed vector graphics, text and images that a player renders on top of video, instead of burning them into the picture. A `.gol` file keeps titles, captions, lower thirds and motion graphics as real text and vectors, synchronised frame-accurately to the video's timeline.
 
 **Status: working draft v0.1.** Element names, attribute names and the namespace (`urn:x-golf:0.1`) are provisional and will change. There is a validator, a reference renderer, and a player for the browser; see it running at [overlaid.graphics](https://overlaid.graphics).
 
 ## Read the spec
 
 - [GOLF 0.1 draft specification](spec/golf-0.1.md)
-- [Example overlay](examples/workshop-vlog.gol): a title card, a lower third, an arrow callout, a second language and a 9:16 variant
+- [Example overlay](examples/workshop-vlog.gol): a title card, a lower third, an arrow callout, a second language and a 9:16 variant ([the same document as JSON](examples/workshop-vlog.golj))
 
 ## Why
 
@@ -60,6 +60,8 @@ cargo install --path crates/golf-cli                    # install the `golf` com
 ```
 
 `golf check FILE...` validates documents against the draft. It reports malformed structure, invalid time values, unresolved references, features outside the declared profile, and fonts or images missing from disk. It exits with 0 when every file is valid, 1 when any file has an error and 2 when a file cannot be read.
+
+`golf convert FILE -o OUT` converts a document between its two serialisations, XML (`.gol`, `.golx`) and JSON (`.golj`); the output's extension, or `--to xml` or `--to json`, chooses which. Both carry the same document, and every command reads either.
 
 `golf frame FILE -t TIME -o PNG` renders one frame of an overlay to a PNG, transparent or over a frame of `--video`. `golf render FILE --video VIDEO -o OUT` composites the overlay onto every frame of a video and encodes the result. Both take `--size WxH` for the display resolution and `--lang TAG` for the viewer's language; the overlay is drawn at that size whatever the video's own resolution. They need [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) on the `PATH` when a video is involved.
 

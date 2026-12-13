@@ -1,0 +1,134 @@
+{
+  "element": "golf",
+  "namespace": "urn:x-golf:0.1",
+  "attrs": { "version": "0.1", "profile": "vector", "frameRate": "24000/1001", "xml:lang": "en", "colourSpace": "rec709" },
+  "children": [
+    {
+      "element": "head",
+      "children": [
+        { "element": "meta", "attrs": { "name": "title", "content": "Workshop vlog, episode 12" } },
+        {
+          "element": "canvas",
+          "attrs": { "width": "1920", "height": "1080", "fit": "contain" },
+          "children": [
+            { "element": "region", "attrs": { "id": "lower-band", "x": "96", "y": "820", "width": "1728", "height": "200" } }
+          ]
+        },
+        { "element": "font", "attrs": { "id": "body", "family": "Inter", "weight": "400", "src": "fonts/Inter-Regular.woff2" } },
+        { "element": "font", "attrs": { "id": "body-bold", "family": "Inter", "weight": "700", "src": "fonts/Inter-Bold.woff2" } },
+        { "element": "style", "attrs": { "id": "title", "font": "body-bold", "size": "120", "fill": "#FFFFFF", "filter": "shadow(0, 4, 12, #00000099)" } },
+        { "element": "style", "attrs": { "id": "lt-name", "font": "body-bold", "size": "56", "fill": "#FFFFFF" } },
+        { "element": "style", "attrs": { "id": "lt-role", "font": "body", "size": "36", "fill": "#D8DEE9" } },
+        { "element": "style", "attrs": { "id": "label", "font": "body-bold", "size": "40", "fill": "#F59E0B" } },
+        {
+          "element": "defs",
+          "children": [
+            {
+              "element": "svg",
+              "attrs": { "id": "lt-bar", "viewBox": "0 0 900 140", "width": "900", "height": "140" },
+              "children": [
+                { "element": "rect", "attrs": { "x": "0", "y": "0", "width": "900", "height": "140", "rx": "12", "fill": "#1E293BE6" } },
+                { "element": "rect", "attrs": { "x": "0", "y": "0", "width": "10", "height": "140", "fill": "#F59E0B" } }
+              ]
+            }
+          ]
+        },
+        {
+          "element": "strings",
+          "attrs": { "xml:lang": "en" },
+          "children": [
+            { "element": "s", "attrs": { "key": "title" }, "text": "Rebuilding the carburettor" },
+            { "element": "s", "attrs": { "key": "lt.name" }, "text": "Alex Rivera" },
+            { "element": "s", "attrs": { "key": "lt.role" }, "text": "Workshop host" },
+            { "element": "s", "attrs": { "key": "label.float" }, "text": "Float bowl" }
+          ]
+        },
+        {
+          "element": "strings",
+          "attrs": { "xml:lang": "fil" },
+          "children": [
+            { "element": "s", "attrs": { "key": "title" }, "text": "Pag-aayos ng carburettor" },
+            { "element": "s", "attrs": { "key": "lt.role" }, "text": "Host ng workshop" },
+            { "element": "s", "attrs": { "key": "label.float" }, "text": "Float bowl" }
+          ]
+        },
+        {
+          "element": "variant",
+          "attrs": { "aspect": "9:16" },
+          "children": [
+            { "element": "set", "attrs": { "ref": "canvas", "attr": "width", "value": "1080" } },
+            { "element": "set", "attrs": { "ref": "canvas", "attr": "height", "value": "1920" } },
+            { "element": "set", "attrs": { "ref": "lower-band", "attr": "x", "value": "60" } },
+            { "element": "set", "attrs": { "ref": "lower-band", "attr": "y", "value": "1480" } },
+            { "element": "set", "attrs": { "ref": "lower-band", "attr": "width", "value": "960" } },
+            { "element": "set", "attrs": { "ref": "t-title", "attr": "x", "value": "540" } },
+            { "element": "set", "attrs": { "ref": "t-title", "attr": "y", "value": "960" } },
+            { "element": "set", "attrs": { "ref": "t-title", "attr": "width", "value": "960" } },
+            { "element": "set", "attrs": { "ref": "callout", "attr": "transform", "value": "translate(-640, 500)" } }
+          ]
+        }
+      ]
+    },
+    {
+      "element": "body",
+      "children": [
+        {
+          "element": "layer",
+          "attrs": { "id": "title-card", "z": "10", "begin": "00:00:01:00", "dur": "4s" },
+          "children": [
+            {
+              "element": "text",
+              "attrs": { "id": "t-title", "key": "title", "style": "title", "role": "title", "x": "960", "y": "540", "width": "1600", "align": "centre", "fit": "shrink" },
+              "text": "Rebuilding the carburettor",
+              "children": [
+                { "element": "animate", "attrs": { "attr": "opacity", "from": "0", "to": "1", "dur": "12f", "ease": "out" } },
+                { "element": "animate", "attrs": { "attr": "opacity", "from": "1", "to": "0", "begin": "3.5s", "dur": "12f", "ease": "in" } }
+              ]
+            }
+          ]
+        },
+        {
+          "element": "layer",
+          "attrs": { "id": "lower-third", "z": "20", "begin": "00:00:06:00", "dur": "6s", "anchor": "lower-band:top-left" },
+          "children": [
+            {
+              "element": "group",
+              "attrs": { "id": "lt" },
+              "children": [
+                {
+                  "element": "keyframes",
+                  "attrs": { "attr": "transform" },
+                  "children": [
+                    { "element": "k", "attrs": { "t": "0f", "value": "translate(-1000, 0)", "ease": "out" } },
+                    { "element": "k", "attrs": { "t": "15f", "value": "translate(0, 0)" } },
+                    { "element": "k", "attrs": { "t": "5.5s", "value": "translate(0, 0)", "ease": "in" } },
+                    { "element": "k", "attrs": { "t": "6s", "value": "translate(-1000, 0)" } }
+                  ]
+                },
+                { "element": "use", "attrs": { "href": "#lt-bar", "x": "0", "y": "30" } },
+                { "element": "text", "attrs": { "key": "lt.name", "style": "lt-name", "role": "lower-third", "x": "40", "y": "95" }, "text": "Alex Rivera" },
+                { "element": "text", "attrs": { "key": "lt.role", "style": "lt-role", "role": "lower-third", "x": "40", "y": "145" }, "text": "Workshop host" }
+              ]
+            }
+          ]
+        },
+        {
+          "element": "layer",
+          "attrs": { "id": "callout", "z": "30", "begin": "00:00:14:00", "end": "00:00:18:00" },
+          "children": [
+            {
+              "element": "svg",
+              "attrs": { "x": "1180", "y": "300", "width": "400", "height": "300", "viewBox": "0 0 400 300", "alt": "Arrow pointing to the float bowl" },
+              "children": [
+                { "element": "path", "attrs": { "d": "M20 280 C 120 200, 260 120, 360 40", "stroke": "#F59E0B", "stroke-width": "10", "fill": "none", "stroke-linecap": "round" } },
+                { "element": "path", "attrs": { "d": "M330 30 L372 34 L356 74 Z", "fill": "#F59E0B" } },
+                { "element": "animate", "attrs": { "attr": "opacity", "from": "0", "to": "1", "dur": "8f" } }
+              ]
+            },
+            { "element": "text", "attrs": { "key": "label.float", "style": "label", "role": "label", "x": "1180", "y": "280" }, "text": "Float bowl" }
+          ]
+        }
+      ]
+    }
+  ]
+}

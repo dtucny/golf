@@ -262,11 +262,14 @@ impl Plugin {
         }
     }
 
-    /// The `.gol` file with the video's name, beside it, if there is one.
+    /// The `.gol`, `.golx` or `.golj` file with the video's name, beside it,
+    /// if there is one.
     fn sidecar(&self) -> Option<PathBuf> {
         let video = self.absolute(&self.api.text("path")?);
-        let overlay = video.with_extension("gol");
-        (overlay != video && overlay.is_file()).then_some(overlay)
+        ["gol", "golx", "golj"]
+            .into_iter()
+            .map(|extension| video.with_extension(extension))
+            .find(|overlay| *overlay != video && overlay.is_file())
     }
 
     fn open(&mut self, path: &Path) {
