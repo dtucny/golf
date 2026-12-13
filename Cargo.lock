@@ -399,6 +399,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "golf-ofx"
+version = "0.1.0"
+dependencies = [
+ "golf-core",
+ "golf-render",
+ "golf-wasm",
+]
+
+[[package]]
 name = "golf-render"
 version = "0.1.0"
 dependencies = [

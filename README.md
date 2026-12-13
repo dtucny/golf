@@ -50,6 +50,7 @@ The second is the fallback for the third: a viewer whose player does not support
 | [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
 | [`plugins/vlc/`](plugins/vlc/) | A plugin for VLC 3 that plays a `.gol` file as a subtitle track |
 | [`plugins/ograf/`](plugins/ograf/) | A script that turns a `.gol` file into an OGraf graphic: a title for DaVinci Resolve |
+| [`crates/golf-ofx/`](crates/golf-ofx/) | An OpenFX plugin for DaVinci Resolve and other hosts: an effect that draws a `.gol` file over a clip, and a generator |
 | [`plugins/resolve/`](plugins/resolve/) | A script for DaVinci Resolve that exports a timeline's subtitles and GOLF titles as GOLF |
 | [`crates/golf-cli/`](crates/golf-cli/) | The `golf` command-line tool |
 | [`tools/dji-srt2gol/`](tools/dji-srt2gol/) | A script that turns a DJI drone's flight data into a telemetry overlay |
@@ -232,6 +233,8 @@ Its [README](plugins/vlc/README.md) covers building it for Linux and Windows, in
 ```sh
 python3 plugins/ograf/golf2ograf.py overlay.gol -o Overlay/
 ```
+
+[`crates/golf-ofx/`](crates/golf-ofx/) is an OpenFX plugin: an effect that draws a document over the clip it is put on, at the clip's own time, so cutting and trimming do not move the graphics against the picture, and a generator that gives the graphics alone. It has not yet been tried in Resolve.
 
 [`plugins/resolve/`](plugins/resolve/) goes the other way: a script in Resolve's Scripts menu that writes the timeline's subtitle tracks and GOLF titles as GOLF documents, timed to the edit.
 

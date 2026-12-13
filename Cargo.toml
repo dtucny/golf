@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/golf-core", "crates/golf-render", "crates/golf-cli", "crates/golf-wasm", "crates/golf-mpv", "crates/golf-capi", "crates/golf-gl", "crates/golf-wgpu"]
+members = ["crates/golf-core", "crates/golf-render", "crates/golf-cli", "crates/golf-wasm", "crates/golf-mpv", "crates/golf-capi", "crates/golf-gl", "crates/golf-wgpu", "crates/golf-ofx"]
 
 [workspace.package]
 version = "0.1.0"
