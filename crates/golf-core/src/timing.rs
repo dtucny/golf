@@ -265,8 +265,11 @@ pub(crate) fn resolve_animation<'a>(
     };
     let attr = match (animation.kind, animation.attr("attr")) {
         (_, Some(attr)) => attr,
-        // A track only ever drives the transform, so it need not say so.
-        (AnimationKind::Track, None) => "transform",
+        // A track's kind says what it drives, so it need not.
+        (AnimationKind::Track, None) => match animation.attr("kind").and_then(TrackKind::parse) {
+            Some(kind) => kind.attr(),
+            None => "transform",
+        },
         (_, None) => {
             return Err(Diagnostic::error(
                 "animation",
@@ -372,6 +375,7 @@ enum TrackKind {
     Translate,
     TranslateScaleRotate,
     Matrix,
+    CornerPin,
 }
 
 impl TrackKind {
@@ -380,6 +384,7 @@ impl TrackKind {
             "translate" => Some(TrackKind::Translate),
             "translate-scale-rotate" => Some(TrackKind::TranslateScaleRotate),
             "matrix" => Some(TrackKind::Matrix),
+            "corner-pin" => Some(TrackKind::CornerPin),
             _ => None,
         }
     }
@@ -390,11 +395,20 @@ impl TrackKind {
             TrackKind::Translate => 2,
             TrackKind::TranslateScaleRotate => 4,
             TrackKind::Matrix => 6,
+            TrackKind::CornerPin => 8,
         }
     }
 
-    /// The transform one sample stands for. The numbers are written as the
-    /// author wrote them.
+    /// The attribute a track of this kind animates.
+    fn attr(self) -> &'static str {
+        match self {
+            TrackKind::CornerPin => "pin",
+            _ => "transform",
+        }
+    }
+
+    /// The value one sample stands for: a transform, or the points of a
+    /// pin. The numbers are written as the author wrote them.
     fn value(self, n: &[&str]) -> String {
         match self {
             TrackKind::Translate => format!("translate({}, {})", n[0], n[1]),
@@ -405,6 +419,7 @@ impl TrackKind {
                 )
             }
             TrackKind::Matrix => format!("matrix({})", n.join(", ")),
+            TrackKind::CornerPin => n.join(" "),
         }
     }
 }
@@ -420,11 +435,6 @@ fn track_points<'a>(
 ) -> Result<Vec<Point<'a>>, Diagnostic> {
     let pos = animation.pos;
     let error = |message: String| Diagnostic::error("animation", pos, message);
-    if attr != "transform" {
-        return Err(error(format!(
-            "<track> animates `transform` only, not `{attr}`"
-        )));
-    }
     if let Some(ease) = animation.attr("ease") {
         return Err(error(format!(
             "<track> takes no `ease` (found `{ease}`); its samples are joined by straight lines"
@@ -437,11 +447,17 @@ fn track_points<'a>(
                 "enum",
                 pos,
                 format!(
-                    "`kind` is `{text}`; expected `translate`, `translate-scale-rotate` or `matrix`"
+                    "`kind` is `{text}`; expected `translate`, `translate-scale-rotate`, `matrix` or `corner-pin`"
                 ),
             )
         })?,
     };
+    if attr != kind.attr() {
+        return Err(error(format!(
+            "this <track> animates `{}` only, not `{attr}`",
+            kind.attr()
+        )));
+    }
     // `begin` counts frames at the document's rate, like every other time;
     // only the spacing of the samples follows the track's own `rate`.
     let begin = time_attr(&animation.attrs, "begin", rate, pos)?.unwrap_or(Rational::ZERO);

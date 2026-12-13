@@ -470,9 +470,9 @@ fn tracks_are_checked() {
         "expected 2 numbers",
     );
     only(
-        &track(r#"kind="corner-pin" values="0,0 1,1""#),
+        &track(r#"kind="perspective" values="0,0 1,1""#),
         "enum",
-        "`kind` is `corner-pin`",
+        "`kind` is `perspective`",
     );
     only(
         &track(r#"attr="opacity" values="0,0 1,1""#),
@@ -739,5 +739,124 @@ fn hover_styles_are_checked() {
         &findings(CORE, head, animated),
         "link",
         "cannot be animated",
+    );
+}
+
+#[test]
+fn corner_pins_are_checked() {
+    const FULL: &str = r#"profile="full" frameRate="25""#;
+    let item =
+        |attrs: &str, inner: &str| format!(r#"<layer><text {attrs}>Hi{inner}</text></layer>"#);
+    for (attrs, inner) in [
+        (r#"pin="0 0 10 0 10 5 0 5""#, ""),
+        (r#"pin="0,0 10,0 10,5 0,5" pinBox="0 0 100 50""#, ""),
+        // Seen from behind.
+        (r#"pin="10 0 0 0 0 5 10 5""#, ""),
+        (
+            "",
+            r#"<animate attr="pin" from="0 0 10 0 10 5 0 5" to="0 0 20 0 20 9 0 5" dur="1s"/>"#,
+        ),
+        (
+            "",
+            r#"<track kind="corner-pin" values="0,0,10,0,10,5,0,5 0,0,20,0,20,9,0,5"/>"#,
+        ),
+        (
+            "",
+            r#"<track attr="pin" kind="corner-pin" values="0,0,10,0,10,5,0,5 0,0,20,0,20,9,0,5"/>"#,
+        ),
+    ] {
+        assert_eq!(
+            findings(FULL, "", &item(attrs, inner)),
+            [],
+            "{attrs} {inner}"
+        );
+    }
+    // A pin needs the full profile, however it is written.
+    only(
+        &findings(CORE, "", &item(r#"pin="0 0 10 0 10 5 0 5""#, "")),
+        "profile",
+        "a corner pin needs profile `full`",
+    );
+    only(
+        &findings(
+            CORE,
+            "",
+            &item(
+                "",
+                r#"<track kind="corner-pin" values="0,0,10,0,10,5,0,5 0,0,20,0,20,9,0,5"/>"#,
+            ),
+        ),
+        "profile",
+        "a corner pin needs profile `full`",
+    );
+    only(
+        &findings(FULL, "", &item(r#"pin="0 0 10 0 10 5 0""#, "")),
+        "number",
+        "expected eight numbers",
+    );
+    only(
+        &findings(FULL, "", &item(r#"pin="0 0 10 0 0 5 10 5""#, "")),
+        "layout",
+        "not those of a convex shape",
+    );
+    only(
+        &findings(
+            FULL,
+            "",
+            &item(
+                "",
+                r#"<animate attr="pin" to="0 0 10 0 10 five 0 5" dur="1s"/>"#,
+            ),
+        ),
+        "number",
+        "expected eight numbers",
+    );
+    only(
+        &findings(
+            FULL,
+            "",
+            &item(r#"pin="0 0 10 0 10 5 0 5" pinBox="0 0 0 5""#, ""),
+        ),
+        "number",
+        "`pinBox` is `0 0 0 5`",
+    );
+    only(
+        &findings(FULL, "", &item(r#"pinBox="0 0 10 5""#, "")),
+        "layout",
+        "`pinBox` has no effect without `pin`",
+    );
+    only(
+        &findings(
+            FULL,
+            "",
+            &item(r#"pin="0 0 10 0 10 5 0 5" transform="scale(2)""#, ""),
+        ),
+        "layout",
+        "`transform` has no effect on an element with `pin`",
+    );
+    // A track of each kind animates its own attribute and no other.
+    only(
+        &findings(
+            FULL,
+            "",
+            &item(
+                "",
+                r#"<track attr="transform" kind="corner-pin" values="0,0,10,0,10,5,0,5 0,0,20,0,20,9,0,5"/>"#,
+            ),
+        ),
+        "animation",
+        "animates `pin` only, not `transform`",
+    );
+    only(
+        &findings(
+            FULL,
+            "",
+            &item(
+                "",
+                r#"<track kind="corner-pin" values="0,0,10,0,10,5,0 0,0,20,0,20,9,0,5"/>"#,
+            ),
+        ),
+        "animation",
+        "expected 8 numbers",
     );
 }

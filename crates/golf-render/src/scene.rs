@@ -1,7 +1,7 @@
 //! A document prepared for rendering at one output size, and the walk that
 //! draws a frame of it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -17,6 +17,7 @@ use tiny_skia::{FillRule, Rect, Transform};
 
 use crate::colour::ColourSpace;
 use crate::image::Image;
+use crate::project::Projection;
 use crate::surface::{BlendMode, Bounds, Paint, Surface};
 use crate::svg;
 use crate::text::{self, Align, Font, TextBlock};
@@ -112,6 +113,10 @@ pub struct Scene {
     /// The elements drawn with their `hoverStyle`: the link the viewer is
     /// pointing at and what is inside it, by address.
     hot: RefCell<HashSet<usize>>,
+    /// How much larger than the canvas's own scale the picture is being
+    /// drawn: 1, except inside a pinned element, which is drawn flat at
+    /// the size its pin needs.
+    zoom: Cell<f32>,
 }
 
 #[derive(Default)]
@@ -274,6 +279,7 @@ impl Scene {
             cache: RefCell::default(),
             scratch: RefCell::default(),
             hot: RefCell::default(),
+            zoom: Cell::new(1.0),
         })
     }
 
@@ -367,8 +373,9 @@ impl Scene {
         let frame = Frame::new(&timeline, pts);
         let hot = self.hot.take();
         let mut found = Vec::new();
+        let canvas = Projection::from_affine(self.canvas);
         for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
-            self.collect_links(&frame, entry.element, self.canvas, &mut found);
+            self.collect_links(&frame, entry.element, &canvas, &mut found);
         }
         self.hot.replace(hot);
         Ok(found)
@@ -435,7 +442,8 @@ impl Scene {
         &self,
         frame: &Frame,
         e: &Element,
-        parent: Transform,
+        // Takes the coordinates the element is in to output pixels.
+        parent: &Projection,
         found: &mut Vec<LinkArea>,
     ) {
         let Some(entry) = frame.entries.get(&std::ptr::from_ref(e)) else {
@@ -445,33 +453,53 @@ impl Scene {
         if !entry.interval.contains(frame.time) || opacity <= 0.0 {
             return;
         }
-        let ts = self.placed(frame, e, parent);
-        if let Some(link) = e.attr("link").map(str::trim).filter(|l| !l.is_empty()) {
-            if let Some(b) = self.extent(frame, e, true) {
-                let corner = |x: f32, y: f32| {
-                    let mut point = tiny_skia::Point::from_xy(x, y);
-                    ts.map_point(&mut point);
-                    (point.x, point.y)
+        // A pinned element is followed from where its box is pinned; any
+        // other, from the box round what it draws.
+        let (ts, area) = match self.pin(frame, e) {
+            Some(points) => {
+                let Some(rect) = self.pin_rect(frame, e) else {
+                    return;
                 };
+                let Some(pin) = Projection::pin(rect, points) else {
+                    return;
+                };
+                let [x, y, w, h] = rect.map(|v| v as f32);
+                (pin.then(parent), Rect::from_xywh(x, y, w, h))
+            }
+            None => {
+                let local = self.placed(frame, e, Transform::identity());
+                let ts = Projection::from_affine(local).then(parent);
+                (ts, self.extent(frame, e, true))
+            }
+        };
+        if let Some(link) = e.attr("link").map(str::trim).filter(|l| !l.is_empty()) {
+            let corner = |x: f32, y: f32| {
+                let (x, y) = ts.map(f64::from(x), f64::from(y))?;
+                Some((x as f32, y as f32))
+            };
+            let corners = area.and_then(|b| {
+                Some([
+                    corner(b.left(), b.top())?,
+                    corner(b.right(), b.top())?,
+                    corner(b.right(), b.bottom())?,
+                    corner(b.left(), b.bottom())?,
+                ])
+            });
+            if let Some(corners) = corners {
                 found.push(LinkArea {
                     link: link.to_string(),
                     label: e
                         .attr("alt")
                         .or_else(|| self.doc.text_of(e, &self.lang))
                         .map(str::to_string),
-                    corners: [
-                        corner(b.left(), b.top()),
-                        corner(b.right(), b.top()),
-                        corner(b.right(), b.bottom()),
-                        corner(b.left(), b.bottom()),
-                    ],
+                    corners,
                     item: std::ptr::from_ref(e) as usize,
                 });
             }
         }
         if matches!(e.kind, ElementKind::Layer | ElementKind::Group) {
             for child in &e.children {
-                self.collect_links(frame, child, ts, found);
+                self.collect_links(frame, child, &ts, found);
             }
         }
     }
@@ -519,8 +547,8 @@ impl Scene {
     /// differ from one frame to another: which elements are on screen, and
     /// the value of every animated attribute. The rest of a document is the
     /// same in every frame. With `own`, the element is known to be on
-    /// screen and its opacity and blend mode are left out, because they are
-    /// applied after it is drawn.
+    /// screen and its opacity, blend mode and pin are left out, because
+    /// they are applied after it is drawn.
     fn hash_changes(&self, frame: &Frame, e: &Element, own: bool, hasher: &mut DefaultHasher) {
         // Elements reached through <use> are not on the timeline and never
         // change, so there is nothing to follow there.
@@ -533,7 +561,7 @@ impl Scene {
                 }
             }
             for animation in &entry.animations {
-                if own && matches!(animation.attr, "opacity" | "blend") {
+                if own && matches!(animation.attr, "opacity" | "blend" | "pin") {
                     continue;
                 }
                 animation.attr.hash(hasher);
@@ -696,8 +724,131 @@ impl Scene {
             return Ok(());
         }
 
+        let blend = self
+            .value(frame, e, "blend")
+            .and_then(|b| BlendMode::parse(&b))
+            .unwrap_or(BlendMode::Normal);
+        if let Some(points) = self.pin(frame, e) {
+            return self.pinned(frame, e, parent, points, target, opacity, blend);
+        }
         let ts = self.placed(frame, e, parent);
+        self.composite(frame, e, ts, target, under, opacity, blend)
+    }
 
+    /// The four points an element is pinned to, in the coordinates of what
+    /// it is inside, if it has a `pin`.
+    fn pin(&self, frame: &Frame, e: &Element) -> Option<[(f64, f64); 4]> {
+        golf_core::pin_points(&self.value(frame, e, "pin")?)
+    }
+
+    /// The box of a pinned element that goes to its four points: its
+    /// `pinBox`, or the box round what it draws.
+    fn pin_rect(&self, frame: &Frame, e: &Element) -> Option<[f64; 4]> {
+        if let Some(rect) = self
+            .value(frame, e, "pinBox")
+            .and_then(|b| golf_core::pin_box(&b))
+        {
+            return Some(rect);
+        }
+        let b = self.extent(frame, e, true)?;
+        Some([b.x(), b.y(), b.width(), b.height()].map(f64::from))
+    }
+
+    /// Draws an element with a corner pin: flat first, on a surface of its
+    /// own, at the size the pin shows it, and then as it looks with its box
+    /// pinned to the four points. Only what is inside the box is drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn pinned(
+        &self,
+        frame: &Frame,
+        e: &Element,
+        parent: Transform,
+        points: [(f64, f64); 4],
+        target: &mut Surface,
+        opacity: f32,
+        blend: BlendMode,
+    ) -> Result<(), RenderError> {
+        let Some(rect) = self.pin_rect(frame, e) else {
+            return Ok(());
+        };
+        // A pin to a shape no rectangle can look like has no picture.
+        let Some(pin) = Projection::pin(rect, points) else {
+            return Ok(());
+        };
+        let shown = pin.then(&Projection::from_affine(parent));
+        let [x, y, w, h] = rect;
+        let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+        let mut quad = [(0.0, 0.0); 4];
+        for (place, (cx, cy)) in quad.iter_mut().zip(corners) {
+            let Some(point) = shown.map(cx, cy) else {
+                return Ok(());
+            };
+            *place = point;
+        }
+
+        // The flat picture is drawn large enough that its longest pinned
+        // edges are shown at one pixel for one, but never larger than a
+        // surface holds.
+        let zoom = self.zoom.get();
+        let (sx, sy) = self.canvas.get_scale();
+        let (sx, sy) = (f64::from(sx * zoom), f64::from(sy * zoom));
+        let side = |a: usize, b: usize| (quad[a].0 - quad[b].0).hypot(quad[a].1 - quad[b].1);
+        let across = side(0, 1).max(side(3, 2));
+        let down = side(0, 3).max(side(1, 2));
+        let (flat_w, flat_h) = (w * sx, h * sy);
+        let mut k = (across / flat_w).max(down / flat_h);
+        // While a pin moves, the size it needs changes a little every
+        // frame. Taking the next of a few fixed sizes instead lets the flat
+        // picture be kept from one frame to the next.
+        let moving = frame
+            .entries
+            .get(&std::ptr::from_ref(e))
+            .is_some_and(|entry| entry.animations.iter().any(|a| a.attr == "pin"));
+        if moving && k.is_finite() && k > 0.0 {
+            k = 2f64.powf((k.log2() * 4.0).ceil() / 4.0);
+        }
+        let k = k
+            .min(f64::from(self.width) / flat_w)
+            .min(f64::from(self.height) / flat_h);
+        if !(k.is_finite() && k > 0.0) {
+            return Ok(());
+        }
+        let flat_ts = Transform::from_scale((sx * k) as f32, (sy * k) as f32)
+            .pre_translate(-x as f32, -y as f32);
+        let Some(to_flat) = flat_ts
+            .invert()
+            .map(|back| Projection::from_affine(back).then(&shown))
+            .and_then(|out| out.inverse())
+        else {
+            return Ok(());
+        };
+
+        let mut flat = self.scratch();
+        self.zoom.set(zoom * k as f32);
+        let drawn = self.composite(frame, e, flat_ts, &mut flat, None, 1.0, BlendMode::Normal);
+        self.zoom.set(zoom);
+        drawn?;
+        let mut pinned = self.scratch();
+        pinned.draw_projected(&flat, (flat_w * k, flat_h * k), &to_flat, quad);
+        target.blend(&pinned, opacity, blend);
+        self.recycle(flat);
+        self.recycle(pinned);
+        Ok(())
+    }
+
+    /// Draws an element where `ts` puts it, with its filters, then
+    /// composites it with an opacity and a blend mode.
+    #[allow(clippy::too_many_arguments)]
+    fn composite(
+        &self,
+        frame: &Frame,
+        e: &Element,
+        ts: Transform,
+        target: &mut Surface,
+        under: Option<&Surface>,
+        opacity: f32,
+        blend: BlendMode,
+    ) -> Result<(), RenderError> {
         // A filter list that does not parse, or names a colour that is not
         // one, is no filter at all; the validator reports it.
         let filters: Vec<(Filter, [f32; 4])> = self
@@ -719,10 +870,6 @@ impl Scene {
                     .collect()
             })
             .unwrap_or_default();
-        let blend = self
-            .value(frame, e, "blend")
-            .and_then(|b| BlendMode::parse(&b))
-            .unwrap_or(BlendMode::Normal);
         // Most elements are drawn straight onto the frame.
         // Elements reached through <use> are left to the <use> that draws
         // them, and an element that blends with what is under it cannot be
@@ -766,6 +913,7 @@ impl Scene {
         let mut own = self.scratch();
         self.content(frame, e, ts, &mut own, Some(under.unwrap_or(target)))?;
         let (sx, sy) = self.canvas.get_scale();
+        let (sx, sy) = (sx * self.zoom.get(), sy * self.zoom.get());
         // Each filter works on the picture the one before it left.
         let mut drawn = own;
         for (filter, tint) in filters {
@@ -1026,8 +1174,22 @@ impl Scene {
                 .children
                 .iter()
                 .filter_map(|child| {
-                    // A child's box as its parent sees it: moved by the
-                    // child's own anchor and transform.
+                    // A child's box as its parent sees it: where its pin
+                    // puts it, or moved by its own anchor and transform.
+                    if let Some(points) = self.pin(frame, child) {
+                        if !golf_core::pin_is_convex(&points) {
+                            return None;
+                        }
+                        let of = |pick: fn(f64, f64) -> f64, axis: fn(&(f64, f64)) -> f64| {
+                            points.iter().map(axis).reduce(pick).unwrap_or(0.0) as f32
+                        };
+                        return Rect::from_ltrb(
+                            of(f64::min, |p| p.0),
+                            of(f64::min, |p| p.1),
+                            of(f64::max, |p| p.0),
+                            of(f64::max, |p| p.1),
+                        );
+                    }
                     let b = self.extent(frame, child, plates)?;
                     let mut ts = Transform::identity();
                     if let Some((x, y)) = child.attr("anchor").and_then(|a| self.anchor(a)) {
@@ -1178,12 +1340,30 @@ fn sample(animation: &ResolvedAnimation, time: Rational, base: Option<&str>) -> 
     }
 }
 
-/// Interpolates two attribute values: numbers, and transform lists made of
-/// the same functions, are blended; anything else holds `from` until the end.
+/// Interpolates two attribute values: numbers, lists of as many numbers as
+/// each other, and transform lists made of the same functions, are blended;
+/// anything else holds `from` until the end.
 fn interpolate(from: &str, to: &str, t: f64) -> String {
     let lerp = |a: f64, b: f64| a + (b - a) * t;
     if let (Ok(a), Ok(b)) = (from.trim().parse::<f64>(), to.trim().parse::<f64>()) {
         return lerp(a, b).to_string();
+    }
+    // Lists of as many numbers as each other, such as the points of a pin.
+    let list = |text: &str| {
+        text.split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse::<f64>().ok())
+            .collect::<Option<Vec<f64>>>()
+    };
+    if let (Some(a), Some(b)) = (list(from), list(to)) {
+        if a.len() == b.len() && a.len() > 1 {
+            let mixed: Vec<String> = a
+                .iter()
+                .zip(&b)
+                .map(|(p, q)| lerp(*p, *q).to_string())
+                .collect();
+            return mixed.join(" ");
+        }
     }
     if let (Some(a), Some(b)) = (functions(from), functions(to)) {
         let same_shape = a.len() == b.len()

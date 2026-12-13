@@ -760,3 +760,153 @@ fn a_plate_is_part_of_its_link() {
     }
     assert!(covered > 1500, "{covered}");
 }
+
+/// A 40 by 20 picture at (5, 5), red on the left half and blue on the
+/// right, with these attributes.
+fn halves(attrs: &str) -> String {
+    format!(
+        r##"<svg x="5" y="5" width="40" height="20" viewBox="0 0 40 20" role="decoration" {attrs}>
+          <rect width="20" height="20" fill="#FF0000"/><rect x="20" width="20" height="20" fill="#0000FF"/>
+        </svg>"##
+    )
+}
+
+fn is_red(p: [f32; 4]) -> bool {
+    p[0] > 0.9 && p[2] < 0.1 && p[3] > 0.95
+}
+
+fn is_blue(p: [f32; 4]) -> bool {
+    p[0] < 0.1 && p[2] > 0.9 && p[3] > 0.95
+}
+
+#[test]
+fn a_pin_shows_a_picture_from_an_angle() {
+    // The left edge is twice as long as the right: the picture leans away
+    // to the right.
+    let frame = render(&document(
+        "",
+        "",
+        &halves(r#"pin="10 10  90 30  90 70  10 90""#),
+    ));
+    let clear = |x: u32, y: u32| frame.pixel(x, y)[3] < 0.02;
+
+    // Inside the four points and nowhere else.
+    assert!(is_red(frame.pixel(12, 50)) && is_blue(frame.pixel(88, 50)));
+    assert!(is_red(frame.pixel(12, 14)) && is_red(frame.pixel(12, 86)));
+    assert!(is_blue(frame.pixel(88, 33)) && is_blue(frame.pixel(88, 67)));
+    assert!(clear(7, 50) && clear(93, 50) && clear(50, 15) && clear(50, 85));
+    assert!(clear(88, 25) && clear(88, 75));
+    // The far half looks shorter: the middle of the picture is where the
+    // diagonals of the four points cross, at x = 63.3, not half way along.
+    assert!(is_red(frame.pixel(60, 50)) && is_blue(frame.pixel(67, 50)));
+    // Along the top edge too, which runs from (10, 10) to (90, 30).
+    assert!(is_red(frame.pixel(60, 26)) && is_blue(frame.pixel(67, 28)));
+}
+
+#[test]
+fn a_pin_to_its_own_box_changes_nothing() {
+    let plain = render(&document("", "", &halves("")));
+    let pinned = render(&document("", "", &halves(r#"pin="5 5 45 5 45 25 5 25""#)));
+    for y in 0..100 {
+        for x in 0..100 {
+            let (a, b) = (plain.pixel(x, y), pinned.pixel(x, y));
+            assert!((0..4).all(|c| close(a[c], b[c])), "{x}, {y}: {a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_pin_takes_its_box_and_what_is_inside_it_only() {
+    // The box is the right half of the picture and as much again beyond it.
+    let frame = render(&document(
+        "",
+        "",
+        &halves(r#"pin="0 0 100 0 100 100 0 100" pinBox="25 5 40 20""#),
+    ));
+    assert!(is_blue(frame.pixel(25, 50)) && is_blue(frame.pixel(48, 50)));
+    assert!(frame.pixel(52, 50)[3] < 0.02 && frame.pixel(98, 50)[3] < 0.02);
+    assert!((0..100).all(|x| !is_red(frame.pixel(x, 50))));
+}
+
+#[test]
+fn a_pin_is_placed_by_what_the_element_is_inside() {
+    // Its own transform and anchor do nothing; its group's still do.
+    let body = format!(
+        r#"<group transform="translate(50, 40)">{}</group>"#,
+        halves(
+            r#"pin="0 0 40 0 40 20 0 20" transform="scale(4)" anchor="box:centre" opacity="0.5""#
+        )
+    );
+    let frame = render(&document("", "", &body));
+    let p = frame.pixel(55, 50);
+    assert!(close(p[3], 0.5) && p[0] > 0.45 && p[2] < 0.05);
+    assert!(close(frame.pixel(85, 50)[3], 0.5));
+    assert!(frame.pixel(45, 50)[3] < 0.02 && frame.pixel(95, 50)[3] < 0.02);
+    assert!(frame.pixel(55, 35)[3] < 0.02 && frame.pixel(55, 65)[3] < 0.02);
+}
+
+#[test]
+fn a_pin_that_no_rectangle_looks_like_draws_nothing() {
+    let frame = render(&document(
+        "",
+        "",
+        &halves(r#"pin="10 10 90 10 10 90 90 90""#),
+    ));
+    assert_eq!(frame.dirty(), None);
+}
+
+#[test]
+fn a_corner_pin_track_moves_the_corners() {
+    let track = r#"<track kind="corner-pin" values="0,0,40,0,40,20,0,20 50,50,90,50,90,70,50,70 50,50,90,60,90,70,50,90"/>"#;
+    let body = halves("").replace(
+        r##"<rect width="20""##,
+        &format!(r##"{track}<rect width="20""##),
+    );
+    let source = document(r#"frameRate="10""#, "", &body);
+    let scene = scene(&source);
+    let at = |tenths: i64, x: u32, y: u32| {
+        let time = Rational::new(tenths.into(), 10).unwrap();
+        scene.render(time).unwrap().pixel(x, y)
+    };
+    assert!(is_red(at(0, 10, 10)) && is_blue(at(0, 30, 10)));
+    assert!(is_red(at(1, 60, 60)) && is_blue(at(1, 80, 60)));
+    assert!(at(1, 10, 10)[3] < 0.02);
+    // Half way between two samples the corners are half way too.
+    let half = Rational::new(1, 20).unwrap();
+    let mid = scene.render(half).unwrap();
+    assert!(is_red(mid.pixel(35, 35)) && is_blue(mid.pixel(55, 35)));
+    assert!(mid.pixel(22, 35)[3] < 0.02 && mid.pixel(68, 35)[3] < 0.02);
+    // The last sample holds.
+    assert!(is_red(at(9, 52, 85)) && at(9, 88, 85)[3] < 0.02);
+}
+
+#[test]
+fn links_follow_a_pin() {
+    let body = format!(
+        r##"{}<group pin="0 50 100 50 100 100 0 100" pinBox="0 0 200 100">
+             <svg x="100" y="0" width="100" height="100" viewBox="0 0 1 1" alt="Inner" link="#t=2s">
+               <rect width="1" height="1" fill="#FFFFFF"/></svg></group>"##,
+        halves(r##"pin="10 10 90 30 90 40 10 40" link="#t=1s""##)
+            .replace("role=\"decoration\"", "alt=\"Pinned\"")
+    );
+    let scene = scene(&document(r#"frameRate="10""#, "", &body));
+    let links = scene.links(Rational::ZERO).unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(
+        links[0].corners,
+        [(10.0, 10.0), (90.0, 30.0), (90.0, 40.0), (10.0, 40.0)]
+    );
+    // An item inside a pinned group is where the pin shows it.
+    assert_eq!(
+        links[1].corners,
+        [(50.0, 50.0), (100.0, 50.0), (100.0, 100.0), (50.0, 100.0)]
+    );
+    let at = |x: f32, y: f32| {
+        let area = scene.link_at(Rational::ZERO, x, y).unwrap();
+        area.and_then(|a| a.label)
+    };
+    assert_eq!(at(80.0, 30.0).as_deref(), Some("Pinned"));
+    assert_eq!(at(80.0, 25.0), None);
+    assert_eq!(at(75.0, 75.0).as_deref(), Some("Inner"));
+    assert_eq!(at(25.0, 75.0), None);
+}

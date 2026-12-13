@@ -12,6 +12,7 @@
 
 mod colour;
 mod image;
+mod project;
 mod scene;
 mod surface;
 mod svg;

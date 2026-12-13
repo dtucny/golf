@@ -27,6 +27,7 @@ mod link;
 mod localise;
 mod model;
 mod parse;
+mod pin;
 mod time;
 mod timing;
 mod tree;
@@ -41,6 +42,7 @@ pub use model::{
     Profile, SetOverride, StringTable, Variant, NAMESPACE, SVG_NAMESPACE,
 };
 pub use parse::{convert, parse, parse_json, parse_xml};
+pub use pin::{pin_box, pin_is_convex, pin_points};
 pub use time::{FrameRate, Rational, TimeError, TimeValue};
 pub use timing::{Ease, Entry, Interval, Phase, Point, Repeat, ResolvedAnimation, Timeline};
 pub use tree::Format;
