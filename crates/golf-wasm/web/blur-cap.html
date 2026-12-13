@@ -129,8 +129,16 @@
     return;
   }
   Promise.all([get("golf_wasm.wasm"), get("fonts/Inter-Bold.woff2")]).then(function (got) {
-    return WebAssembly.instantiate(got[0], {}).then(function (result) {
-      x = result.instance.exports;
+    return WebAssembly.compile(got[0]).then(function (module) {
+      // The module imports the WebGL calls its compositor makes. This page
+      // times the processor, and never gives it a context to make them on.
+      var imports = {};
+      WebAssembly.Module.imports(module).forEach(function (i) {
+        (imports[i.module] = imports[i.module] || {})[i.name] = function () { return 0; };
+      });
+      return WebAssembly.instantiate(module, imports);
+    }).then(function (instance) {
+      x = instance.exports;
       memory = x.memory;
       player = x.golf_player_new();
       run(new Uint8Array(got[1]));

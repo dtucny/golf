@@ -45,29 +45,149 @@
 // update that cannot be applied throws and changes nothing. Updates are
 // kept through a resize or a change of language, and forgotten by `open`.
 //
+// The graphics chip composites the frames where it can, through WebGL 2, or
+// WebGL 1 with its `EXT_sRGB` extension: the processor then only shapes the
+// text and the outlines, and what the chip cannot draw. `player.gpu` is
+// what the chip says it is, or null when the processor is drawing the whole
+// picture, which it does wherever there is no such WebGL, for an HDR
+// document, on a canvas the page has already taken a "2d" context from, and
+// with `webgl: false`:
+//
+//   new GolfPlayer(renderer, video, canvas, { webgl: false });
+//
+// The picture is the same either way, to within a code value or two.
+//
 // Not done yet: blend modes other than `normal` need the video's pixels,
 // and are drawn as `normal`.
 
 const TICKS = 90000; // per second: every common frame rate divides it
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+// What the module imports as `golf_gl`: the WebGL calls its compositor
+// makes. The module knows a context, and each of a context's objects, by a
+// number; `contexts` has what each context's number stands for.
+function glImports(module, contexts) {
+  const bytes = (ptr, len) => new Uint8Array(module.memory.buffer, ptr, len);
+  const text = (ptr, len) => decoder.decode(bytes(ptr, len));
+  // Writes as much of some text as there is room for; returns its length.
+  const say = (words, ptr, cap) => {
+    const data = encoder.encode(words ?? "");
+    bytes(ptr, cap).set(data.subarray(0, cap));
+    return data.length;
+  };
+  const gl = (ctx) => contexts.get(ctx).gl;
+  const thing = (ctx, id) => contexts.get(ctx).things.get(id) ?? null;
+  const keep = (ctx, object) => {
+    if (!object) return 0;
+    const context = contexts.get(ctx);
+    context.things.set(context.next, object);
+    return context.next++;
+  };
+  const kinds = ["Buffer", "Texture", "Framebuffer", "Program", "Shader"];
+  return {
+    gl_version: (ctx) => (contexts.get(ctx).version),
+    gl_extensions: (ctx, ptr, cap) => say((gl(ctx).getSupportedExtensions() ?? []).join(" "), ptr, cap),
+    gl_get_i32: (ctx, name) => gl(ctx).getParameter(name) ?? 0,
+    gl_get_string: (ctx, name, ptr, cap) => say(String(gl(ctx).getParameter(name) ?? ""), ptr, cap),
+
+    gl_create: (ctx, kind, arg) => keep(ctx, gl(ctx)[`create${kinds[kind]}`](arg)),
+    gl_delete: (ctx, kind, id) => {
+      gl(ctx)[`delete${kinds[kind]}`](thing(ctx, id));
+      contexts.get(ctx).things.delete(id);
+    },
+
+    gl_bind_buffer: (ctx, target, id) => gl(ctx).bindBuffer(target, thing(ctx, id)),
+    gl_buffer_data: (ctx, target, ptr, len, usage) => gl(ctx).bufferData(target, bytes(ptr, len), usage),
+    gl_bind_texture: (ctx, target, id) => gl(ctx).bindTexture(target, thing(ctx, id)),
+    gl_active_texture: (ctx, unit) => gl(ctx).activeTexture(unit),
+    gl_tex_image_2d: (ctx, target, level, internal, width, height, format, type, ptr, len) =>
+      gl(ctx).texImage2D(target, level, internal, width, height, 0, format, type, ptr ? bytes(ptr, len) : null),
+    gl_tex_parameter_i32: (ctx, target, name, value) => gl(ctx).texParameteri(target, name, value),
+    gl_bind_framebuffer: (ctx, target, id) => gl(ctx).bindFramebuffer(target, thing(ctx, id)),
+    gl_framebuffer_texture_2d: (ctx, target, attachment, textureTarget, id, level) =>
+      gl(ctx).framebufferTexture2D(target, attachment, textureTarget, thing(ctx, id), level),
+    gl_check_framebuffer_status: (ctx, target) => gl(ctx).checkFramebufferStatus(target),
+
+    gl_clear_color: (ctx, r, g, b, a) => gl(ctx).clearColor(r, g, b, a),
+    gl_clear: (ctx, mask) => gl(ctx).clear(mask),
+    gl_viewport: (ctx, x, y, width, height) => gl(ctx).viewport(x, y, width, height),
+    gl_enable: (ctx, what) => gl(ctx).enable(what),
+    gl_disable: (ctx, what) => gl(ctx).disable(what),
+    gl_blend_func: (ctx, src, dst) => gl(ctx).blendFunc(src, dst),
+    gl_draw_arrays: (ctx, mode, first, count) => gl(ctx).drawArrays(mode, first, count),
+    gl_finish: (ctx) => gl(ctx).finish(),
+    gl_pixel_store_i32: (ctx, name, value) => gl(ctx).pixelStorei(name, value),
+    gl_read_pixels: (ctx, x, y, width, height, format, type, ptr, len) =>
+      gl(ctx).readPixels(x, y, width, height, format, type, bytes(ptr, len)),
+
+    gl_shader_source: (ctx, id, ptr, len) => gl(ctx).shaderSource(thing(ctx, id), text(ptr, len)),
+    gl_compile_shader: (ctx, id) => gl(ctx).compileShader(thing(ctx, id)),
+    gl_shader_compiled: (ctx, id) => (gl(ctx).getShaderParameter(thing(ctx, id), 0x8b81) ? 1 : 0),
+    gl_shader_log: (ctx, id, ptr, cap) => say(gl(ctx).getShaderInfoLog(thing(ctx, id)), ptr, cap),
+    gl_attach_shader: (ctx, program, shader) => gl(ctx).attachShader(thing(ctx, program), thing(ctx, shader)),
+    gl_bind_attrib_location: (ctx, id, index, ptr, len) =>
+      gl(ctx).bindAttribLocation(thing(ctx, id), index, text(ptr, len)),
+    gl_link_program: (ctx, id) => gl(ctx).linkProgram(thing(ctx, id)),
+    gl_program_linked: (ctx, id) => (gl(ctx).getProgramParameter(thing(ctx, id), 0x8b82) ? 1 : 0),
+    gl_program_log: (ctx, id, ptr, cap) => say(gl(ctx).getProgramInfoLog(thing(ctx, id)), ptr, cap),
+    gl_uniform_location: (ctx, id, ptr, len) =>
+      keep(ctx, gl(ctx).getUniformLocation(thing(ctx, id), text(ptr, len))),
+    gl_use_program: (ctx, id) => gl(ctx).useProgram(thing(ctx, id)),
+
+    gl_uniform_1f: (ctx, at, x) => gl(ctx).uniform1f(thing(ctx, at), x),
+    gl_uniform_1fv: (ctx, at, ptr, count) =>
+      gl(ctx).uniform1fv(thing(ctx, at), new Float32Array(module.memory.buffer, ptr, count)),
+    gl_uniform_1i: (ctx, at, x) => gl(ctx).uniform1i(thing(ctx, at), x),
+    gl_uniform_2f: (ctx, at, x, y) => gl(ctx).uniform2f(thing(ctx, at), x, y),
+    gl_uniform_4f: (ctx, at, x, y, z, w) => gl(ctx).uniform4f(thing(ctx, at), x, y, z, w),
+    gl_enable_vertex_attrib_array: (ctx, index) => gl(ctx).enableVertexAttribArray(index),
+    gl_vertex_attrib_pointer: (ctx, index, size, type, normalized, stride, offset) =>
+      gl(ctx).vertexAttribPointer(index, size, type, !!normalized, stride, offset),
+  };
+}
+
 /** The WebAssembly module. One can serve any number of players. */
 export class GolfRenderer {
   #exports;
+  #contexts;
+  #nextContext = 1;
 
-  constructor(instance) {
+  constructor(instance, contexts = new Map()) {
     this.#exports = instance.exports;
+    this.#contexts = contexts;
   }
 
   static async load(url) {
     const response = fetch(url);
+    // The imports need the module's memory, which is there once it is made.
+    const module = { memory: null };
+    const contexts = new Map();
+    const imports = { golf_gl: glImports(module, contexts) };
     let result;
     try {
-      result = await WebAssembly.instantiateStreaming(response, {});
+      result = await WebAssembly.instantiateStreaming(response, imports);
     } catch {
       // Servers that do not send application/wasm.
-      result = await WebAssembly.instantiate(await (await fetch(url)).arrayBuffer(), {});
+      result = await WebAssembly.instantiate(await (await fetch(url)).arrayBuffer(), imports);
     }
-    return new GolfRenderer(result.instance);
+    module.memory = result.instance.exports.memory;
+    return new GolfRenderer(result.instance, contexts);
+  }
+
+  /** Gives a WebGL context a number for the module to call it by. */
+  addContext(gl) {
+    const version = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext ? 2 : 1;
+    // WebGL 1 has an extension only once it has been asked for.
+    if (version === 1) gl.getExtension("EXT_sRGB");
+    this.#contexts.set(this.#nextContext, { gl, version, things: new Map(), next: 1 });
+    return this.#nextContext++;
+  }
+
+  /** Forgets a context, once the module has stopped using it. */
+  removeContext(id) {
+    this.#contexts.delete(id);
   }
 
   get exports() {
@@ -129,8 +249,96 @@ function clock(seconds) {
   return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// Puts a frame the processor drew on a canvas that has a WebGL context, for
+// what the chip cannot composite: the frame is a texture, drawn over the
+// whole canvas with colour multiplied by alpha, as the canvas takes it.
+class Blitter {
+  #gl;
+  #program;
+  #buffer;
+  #texture;
+  #size = [0, 0];
+
+  constructor(gl) {
+    this.#gl = gl;
+    const shader = (type, source) => {
+      const made = gl.createShader(type);
+      gl.shaderSource(made, source);
+      gl.compileShader(made);
+      return made;
+    };
+    this.#program = gl.createProgram();
+    gl.attachShader(this.#program, shader(gl.VERTEX_SHADER, `
+      attribute vec2 pos;
+      varying vec2 uv;
+      void main() {
+        uv = vec2(pos.x, 1.0 - pos.y);
+        gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+      }`));
+    gl.attachShader(this.#program, shader(gl.FRAGMENT_SHADER, `
+      #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+      #else
+      precision mediump float;
+      #endif
+      uniform sampler2D tex;
+      varying vec2 uv;
+      void main() {
+        vec4 t = texture2D(tex, uv);
+        gl_FragColor = vec4(t.rgb * t.a, t.a);
+      }`));
+    gl.bindAttribLocation(this.#program, 0, "pos");
+    gl.linkProgram(this.#program);
+    this.#buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.#buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  }
+
+  // Draws the frame in `pixels`, of which rows `from` to `to` have changed
+  // since the last one of this size.
+  draw(pixels, width, height, from, to) {
+    const gl = this.#gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (this.#size[0] !== width || this.#size[1] !== height) {
+      gl.deleteTexture(this.#texture);
+      this.#texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.#texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.NEAREST);
+      for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
+      this.#size = [width, height];
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.#texture);
+    if (to > from) {
+      const rows = pixels.subarray(from * width * 4, to * width * 4);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, width, to - from, gl.RGBA, gl.UNSIGNED_BYTE, rows);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    for (const what of [gl.BLEND, gl.SCISSOR_TEST, gl.DITHER, gl.DEPTH_TEST, gl.CULL_FACE]) gl.disable(what);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.#program);
+    gl.uniform1i(gl.getUniformLocation(this.#program, "tex"), 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.#buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // The texture's rows are as they were made: nothing has been drawn.
+  forget() {
+    this.#size = [0, 0];
+  }
+
+  close() {
+    const gl = this.#gl;
+    gl.deleteTexture(this.#texture);
+    gl.deleteProgram(this.#program);
+    gl.deleteBuffer(this.#buffer);
+  }
+}
 
 // An update given as an object, as the JSON serialisation's element.
 function updateElement({ at, reset, strings = {}, set = [] }) {
@@ -162,7 +370,13 @@ export class GolfPlayer {
   #handle;
   #video;
   #canvas;
-  #context;
+  #context = null; // the canvas's "2d" context, when the processor draws on it
+  #gl = null; // or its WebGL context
+  #glNumber = 0; // what the module calls that context
+  #gpu = null; // what the chip says it is, when it can composite frames
+  #refused = false; // the chip could not draw this document: the processor does
+  #blitter = null; // puts frames the processor drew on the WebGL canvas
+  #onRestored = null;
   #base = null;
   #lang = "";
   #fetched = new Set();
@@ -189,17 +403,20 @@ export class GolfPlayer {
    * @param {GolfRenderer} renderer
    * @param {HTMLVideoElement} video
    * @param {HTMLCanvasElement} canvas  laid over the video by the page
-   * @param {{maxPixels?: number, links?: boolean, onLink?: Function}} options
+   * @param {{maxPixels?: number, links?: boolean, onLink?: Function, webgl?: boolean|number}} options
    *   `maxPixels` caps the canvas's size, for slow devices; `links: false`
-   *   turns links off; `onLink` is asked before a link is followed
+   *   turns links off; `onLink` is asked before a link is followed;
+   *   `webgl: false` keeps the graphics chip out of it, and 1 or 2 names
+   *   the only version of WebGL to try
    */
-  constructor(renderer, video, canvas, { maxPixels = 3840 * 2160, links = true, onLink = null } = {}) {
+  constructor(renderer, video, canvas, { maxPixels = 3840 * 2160, links = true, onLink = null, webgl = true } = {}) {
     this.#renderer = renderer;
     this.#x = renderer.exports;
     this.#handle = this.#x.golf_player_new();
     this.#video = video;
     this.#canvas = canvas;
-    this.#context = canvas.getContext("2d");
+    if (webgl) this.#startGl(webgl);
+    if (!this.#gl) this.#context = canvas.getContext("2d");
     this.#maxPixels = maxPixels;
     this.#onLink = onLink;
     if (links) {
@@ -210,6 +427,50 @@ export class GolfPlayer {
     this.#observer = new ResizeObserver(() => this.#resized());
     this.#observer.observe(canvas);
     this.#watch(video);
+  }
+
+  /**
+   * What the graphics chip compositing the frames says it is, or null when
+   * the processor draws the whole picture.
+   */
+  get gpu() {
+    return this.#refused ? null : this.#gpu;
+  }
+
+  // Takes a WebGL context from the canvas, if it will give one, and hands
+  // it to the module. A canvas gives only one kind of context, so from
+  // here on everything goes through this one, whoever draws the frame.
+  #startGl(webgl) {
+    const canvas = this.#canvas;
+    const names = webgl === 1 ? ["webgl"] : webgl === 2 ? ["webgl2"] : ["webgl2", "webgl"];
+    const wanted = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false };
+    for (const name of names) {
+      this.#gl = canvas.getContext(name, wanted);
+      if (this.#gl) break;
+    }
+    if (!this.#gl) return;
+    this.#giveGl();
+    // The browser can take a context away, and give it back empty.
+    canvas.addEventListener("webglcontextlost", GolfPlayer.#keep);
+    this.#onRestored = () => {
+      if (this.#closed) return;
+      const old = this.#glNumber;
+      this.#giveGl();
+      this.#renderer.removeContext(old);
+      this.#drawn = null;
+      this.#redraw();
+    };
+    canvas.addEventListener("webglcontextrestored", this.#onRestored);
+  }
+
+  static #keep = (event) => event.preventDefault();
+
+  // Has the module make its compositor on the context, as it is now.
+  #giveGl() {
+    this.#blitter = new Blitter(this.#gl);
+    this.#glNumber = this.#renderer.addContext(this.#gl);
+    const ok = this.#x.golf_gl_start(this.#handle, this.#glNumber);
+    this.#gpu = ok ? this.#text() : null;
   }
 
   /** Loads a document. Resolves once the first frame can be drawn. */
@@ -285,7 +546,10 @@ export class GolfPlayer {
     this.#lastTime = ticks;
     // 2: the picture is the one already on the canvas.
     if (result === 2) return;
-    this.#put();
+    // 3: the chip has put it there. 1: the processor drew it, which on a
+    // canvas the chip was to draw on means the chip could not.
+    this.#refused = result === 1;
+    if (result === 1) this.#put();
     // Links move only when the picture changes.
     this.#updateLinks(ticks);
   }
@@ -303,6 +567,11 @@ export class GolfPlayer {
     this.#drawn = now;
     if (!area) return;
     const [width, height] = this.#size;
+    if (this.#gl) {
+      const frame = this.#renderer.bytes(this.#x.golf_pixels(this.#handle), this.#x.golf_pixels_len(this.#handle));
+      this.#blitter.draw(frame, width, height, area[1], area[3]);
+      return;
+    }
     const pixels = new Uint8ClampedArray(
       this.#x.memory.buffer,
       this.#x.golf_pixels(this.#handle),
@@ -320,6 +589,12 @@ export class GolfPlayer {
     this.#observer.disconnect();
     this.#layer?.remove();
     this.#x.golf_player_free(this.#handle);
+    if (this.#gl) {
+      this.#canvas.removeEventListener("webglcontextlost", GolfPlayer.#keep);
+      this.#canvas.removeEventListener("webglcontextrestored", this.#onRestored);
+      this.#blitter.close();
+      this.#renderer.removeContext(this.#glNumber);
+    }
   }
 
   // Draws the current frame again, after the hover has changed.
@@ -485,6 +760,13 @@ export class GolfPlayer {
       width = Math.floor(width / over);
       height = Math.floor(height / over);
     }
+    // A frame is a texture on the chip, which has a largest size.
+    const most = this.#gl ? this.#gl.getParameter(this.#gl.MAX_TEXTURE_SIZE) || 0 : 0;
+    const long = Math.max(width, height);
+    if (most && long > most) {
+      width = Math.floor((width * most) / long);
+      height = Math.floor((height * most) / long);
+    }
     return [width, height];
   }
 
@@ -523,9 +805,14 @@ export class GolfPlayer {
     if (this.#canvas.width !== width || this.#canvas.height !== height) {
       this.#canvas.width = width;
       this.#canvas.height = height;
+    } else if (this.#gl) {
+      this.#gl.bindFramebuffer(this.#gl.FRAMEBUFFER, null);
+      this.#gl.clearColor(0, 0, 0, 0);
+      this.#gl.clear(this.#gl.COLOR_BUFFER_BIT);
     } else {
       this.#context.clearRect(0, 0, width, height);
     }
+    this.#blitter?.forget();
     this.#size = [width, height];
     this.#drawn = null;
     this.#lastTime = -1;

@@ -16,6 +16,11 @@
 //!
 //! Live updates are the page's to deliver. [`Player::update`] takes one
 //! however it arrived, and frames from its time on are drawn with it.
+//!
+//! In the browser the graphics chip can composite the frames, straight onto
+//! a canvas with a WebGL context: `golf_gl_start` gives the player one, and
+//! `golf_render` then says when a frame went there and not into the pixels.
+//! The calls to WebGL are the page's to make, as `golf_gl::web` describes.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -67,7 +72,16 @@ pub struct Player {
     updates: Vec<(Update, Rational)>,
     /// Which of `links` the viewer is pointing at.
     hot: Option<usize>,
-    /// The surface every frame is drawn on, kept from frame to frame.
+    /// The graphics chip, where the page has given a WebGL context.
+    #[cfg(target_arch = "wasm32")]
+    chip: Option<golf_gl::Compositor>,
+    /// The chip could not draw this scene: the processor draws it.
+    #[cfg(target_arch = "wasm32")]
+    refused: bool,
+    /// Whether the last frame went to the screen and not into `pixels`.
+    on_screen: bool,
+    /// The surface every frame is drawn on by the processor, kept from
+    /// frame to frame, and made when the first is.
     target: Option<Surface>,
     /// [`Scene::frame_key`] of the frame in `pixels`: while the next frame's
     /// is the same, there is nothing to draw.
@@ -161,7 +175,12 @@ impl Player {
                 }
                 self.hot = None;
                 self.scene = Some(scene);
-                self.target = Some(Surface::new(width, height));
+                self.target = None;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.refused = false;
+                }
+                self.on_screen = false;
                 self.drawn = None;
                 self.pixels.clear();
                 self.dirty = [0; 4];
@@ -177,9 +196,11 @@ impl Player {
 
     /// Draws the frame at a presentation time of `num / den` seconds.
     /// Returns whether the picture changed: `false` means the frame is the
-    /// same as the one already in [`Player::pixels`], and nothing was drawn.
+    /// same as the last one drawn, and nothing was drawn. A frame that
+    /// changed is in [`Player::pixels`], unless [`Player::on_screen`] says
+    /// the graphics chip put it on the screen.
     pub fn render(&mut self, num: i128, den: i128) -> Result<bool, String> {
-        let (Some(live), Some(target)) = (&mut self.scene, &mut self.target) else {
+        let Some(live) = &mut self.scene else {
             return Err("no scene is prepared".into());
         };
         let pts = Rational::new(num, den).ok_or("the time is not a number")?;
@@ -201,9 +222,25 @@ impl Player {
         if self.drawn == Some(key) {
             return Ok(false);
         }
+        self.drawn = None;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(chip) = self.chip.as_mut().filter(|_| !self.refused) {
+            // What the chip cannot draw (an HDR document, a frame larger
+            // than its textures) the processor draws, for the page to put
+            // on the screen.
+            if chip.draw(scene, pts, &golf_gl::Output::SCREEN).is_ok() {
+                self.on_screen = true;
+                self.drawn = Some(key);
+                return Ok(true);
+            }
+            self.refused = true;
+        }
+        self.on_screen = false;
+        let target = self
+            .target
+            .get_or_insert_with(|| Surface::new(scene.width(), scene.height()));
         let stale = target.dirty();
         target.clear();
-        self.drawn = None;
         scene.render_onto(pts, target).map_err(|e| e.to_string())?;
         target.to_rgba8_into(scene.colour_space(), &mut self.pixels, stale);
         self.dirty = match target.dirty() {
@@ -282,8 +319,31 @@ impl Player {
         Ok(())
     }
 
-    /// The last frame drawn: `width * height * 4` bytes of straight-alpha
-    /// RGBA, or nothing before the first [`Player::render`]. From one frame
+    /// Whether the last frame [`Player::render`] drew went straight to the
+    /// screen, composited by the graphics chip. [`Player::pixels`] and
+    /// [`Player::dirty`] then say nothing about it.
+    pub fn on_screen(&self) -> bool {
+        self.on_screen
+    }
+
+    /// Gives the player a WebGL context to draw frames on, by the number
+    /// the page knows it by, in place of any it had. Returns what the
+    /// context says of itself. On failure the player goes on drawing into
+    /// [`Player::pixels`].
+    #[cfg(target_arch = "wasm32")]
+    pub fn start_gl(&mut self, context: u32) -> Result<String, String> {
+        self.chip = None;
+        self.refused = false;
+        self.drawn = None;
+        let chip = golf_gl::Compositor::new(golf_gl::web::Context::new(context))
+            .map_err(|e| e.to_string())?;
+        let says = chip.describe();
+        self.chip = Some(chip);
+        Ok(says)
+    }
+
+    /// The last frame the processor drew: `width * height * 4` bytes of
+    /// straight-alpha RGBA, or nothing before the first such frame. From one frame
     /// to the next, only pixels inside the two frames' [`Player::dirty`]
     /// rectangles change.
     pub fn pixels(&self) -> &[u8] {
@@ -431,9 +491,10 @@ pub unsafe extern "C" fn golf_prepare(
 
 /// Draws the frame at `num / den` seconds. The numerator is a float so that
 /// JavaScript can pass it without a BigInt; it must be a whole number.
-/// Returns 1 when the picture changed, 2 when it is the same as the last
-/// frame drawn (the pixels and the dirty rectangle are as they were), and 0
-/// on failure.
+/// Returns 1 when the picture changed and is in the pixels, 3 when it
+/// changed and the graphics chip has put it on the canvas, 2 when it is the
+/// same as the last frame drawn (nothing was drawn, and the pixels and the
+/// dirty rectangle are as they were), and 0 on failure.
 ///
 /// # Safety
 /// `player` must be live.
@@ -446,6 +507,7 @@ pub unsafe extern "C" fn golf_render(player: *mut Player, num: f64, den: u32) ->
         Err("the time is not a whole number of ticks".to_string())
     };
     match result {
+        Ok(true) if player.on_screen() => 3,
         Ok(true) => 1,
         Ok(false) => 2,
         Err(message) => {
@@ -453,6 +515,27 @@ pub unsafe extern "C" fn golf_render(player: *mut Player, num: f64, den: u32) ->
             0
         }
     }
+}
+
+/// Gives the player a WebGL context to draw frames on, by the number the
+/// page knows it by: the first argument of every `golf_gl` import the module
+/// then calls. Returns 1 with what the context says of itself in the text,
+/// or 0 with why it cannot be used, and the player then draws into the
+/// pixels as before. Call it again with a new number when the browser has
+/// restored a lost context.
+///
+/// # Safety
+/// `player` must be live.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn golf_gl_start(player: *mut Player, context: u32) -> i32 {
+    let player = &mut *player;
+    let (text, result) = match player.start_gl(context) {
+        Ok(says) => (says, 1),
+        Err(message) => (message, 0),
+    };
+    player.text = text;
+    result
 }
 
 /// Writes `text` as a JSON string.
