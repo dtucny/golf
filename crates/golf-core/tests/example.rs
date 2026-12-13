@@ -338,8 +338,8 @@ fn lists_the_fonts_as_resources() {
     );
 }
 
-/// The example uses inline SVG, `use` and a `shadow(...)` filter, all of which
-/// its declared `vector` profile includes.
+/// The example uses inline SVG and `use`, which its declared `vector` profile
+/// includes.
 #[test]
 fn the_example_is_valid() {
     assert_eq!(check(&example()), []);
@@ -352,8 +352,10 @@ fn the_example_is_also_valid_under_the_full_profile() {
     assert_eq!(check(&doc), []);
 }
 
+/// The title's shadow has a blur of 12, the most a `core` player must draw on
+/// a 1080-unit canvas, so the filter is not among the findings.
 #[test]
-fn the_example_breaks_the_core_profile_in_five_places() {
+fn the_example_breaks_the_core_profile_in_four_places() {
     let mut doc = example();
     doc.attrs.insert("profile".into(), "core".into());
     let findings = check(&doc);
@@ -363,25 +365,12 @@ fn the_example_breaks_the_core_profile_in_five_places() {
             .all(|d| d.code == "profile" && d.severity == Severity::Error),
         "{findings:#?}"
     );
-    assert_eq!(findings[0].pos.unwrap().line, 11);
-    assert_eq!(
-        findings[0].message,
-        "the `filter` attribute needs profile `vector`, but the document declares `core`"
-    );
+    assert_eq!(findings[0].pos.unwrap().line, 17);
     let features: Vec<_> = findings
         .iter()
         .map(|d| d.message.split(" needs ").next().unwrap())
         .collect();
-    assert_eq!(
-        features,
-        [
-            "the `filter` attribute",
-            "inline SVG",
-            "`defs`",
-            "`use`",
-            "inline SVG"
-        ]
-    );
+    assert_eq!(features, ["inline SVG", "`defs`", "`use`", "inline SVG"]);
 }
 
 #[test]

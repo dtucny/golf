@@ -80,21 +80,6 @@ fn profile_violations_name_the_feature_and_both_profiles() {
         "masks needs profile `full`",
     );
 
-    let shadow = r##"<layer><text filter="shadow(0, 4, 12, #00000099)">Hi</text></layer>"##;
-    only(
-        &findings(CORE, "", shadow),
-        "profile",
-        "the `filter` attribute needs profile `vector`, but the document declares `core`",
-    );
-    assert_eq!(findings(r#"profile="vector""#, "", shadow), []);
-    let blur = r#"<layer filter="blur(8)"><text>Hi</text></layer>"#;
-    only(
-        &findings(CORE, "", blur),
-        "profile",
-        "the `filter` attribute needs profile `vector`",
-    );
-    assert_eq!(findings(r#"profile="vector""#, "", blur), []);
-
     let blend = r#"<layer blend="multiply"><text>Hi</text></layer>"#;
     only(
         &findings(CORE, "", blend),
@@ -522,5 +507,64 @@ fn tracks_are_checked() {
         ),
         "structure",
         "<k> is not allowed inside <track>",
+    );
+}
+
+#[test]
+fn filters_never_need_a_profile_but_warn_of_their_fallback() {
+    let text = |filter: &str| format!(r##"<layer><text filter="{filter}">Hi</text></layer>"##);
+    // On a 1080-unit canvas a `core` player draws a shadow blur up to 12.
+    for fine in [
+        "shadow(0, 4, 0, #000000)",
+        "shadow(0, 4, 12, #00000099)",
+        "outline(3, #000000)",
+        "outline(3, #000000) shadow(0, 4, 12, rgb(0, 0, 0))",
+        "none",
+    ] {
+        assert_eq!(findings(CORE, "", &text(fine)), [], "{fine}");
+    }
+    let found = findings(
+        CORE,
+        "",
+        &text("outline(3, #000000) shadow(0, 4, 30, #000000)"),
+    );
+    only(
+        &found,
+        "filter-fallback",
+        "a `shadow` with a blur of 30 is more than a `core` player must draw; \
+         such a player draws it with a blur of 12",
+    );
+    assert_eq!(found[0].severity, Severity::Warning);
+    only(
+        &findings(CORE, "", &text("blur(8)")),
+        "filter-fallback",
+        "`blur(8)` is more than a `core` player must draw; such a player draws the item without it",
+    );
+    for profile in ["vector", "full"] {
+        let root = format!(r#"profile="{profile}""#);
+        assert_eq!(
+            findings(&root, "", &text("shadow(0, 4, 30, #000000) blur(8)")),
+            []
+        );
+    }
+
+    only(
+        &findings(CORE, "", &text("glow(3)")),
+        "filter",
+        "`glow` is not a filter",
+    );
+    only(
+        &findings(CORE, "", &text("shadow(0, 4, #000000)")),
+        "filter",
+        "too few arguments",
+    );
+
+    // An animated filter counts at every value it takes.
+    let animated = r##"<layer><text filter="shadow(0, 4, 2, #000000)">Hi
+        <animate attr="filter" to="shadow(0, 4, 40, #000000)" dur="1s"/></text></layer>"##;
+    only(
+        &findings(CORE, "", animated),
+        "filter-fallback",
+        "a blur of 40",
     );
 }

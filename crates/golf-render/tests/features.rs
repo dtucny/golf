@@ -308,3 +308,67 @@ fn a_track_moves_an_item_a_sample_a_frame() {
         }
     }
 }
+
+#[test]
+fn an_outline_surrounds_the_shape_and_a_shadow_follows_the_outline() {
+    let square = |filter: &str| {
+        document(
+            "",
+            "",
+            &format!(
+                r##"<svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration"
+                     filter="{filter}"><rect x="40" y="40" width="20" height="20" fill="#FFFFFF"/></svg>"##
+            ),
+        )
+    };
+    let outlined = render(&square("outline(5, #FF0000)"));
+    // The shape is untouched, and the outline is red out to its width.
+    assert!(close(outlined.pixel(50, 50)[1], 1.0));
+    let ring = outlined.pixel(37, 50);
+    assert!(close(ring[0], 1.0) && close(ring[1], 0.0) && close(ring[3], 1.0));
+    assert!(close(outlined.pixel(50, 63)[3], 1.0));
+    assert!(close(outlined.pixel(33, 50)[3], 0.0));
+    // Its corners are round: the corner of the square 5 out is left clear.
+    assert!(close(outlined.pixel(35, 35)[3], 0.0));
+    assert!(outlined.pixel(37, 37)[3] > 0.5);
+
+    // Filters apply in order, so the shadow is the shadow of the outlined
+    // shape: it reaches 5 further than the shape alone would cast it.
+    let both = render(&square("outline(5, #FF0000) shadow(20, 0, 0, #0000FF)"));
+    let cast = both.pixel(83, 50);
+    assert!(close(cast[2], 1.0) && close(cast[0], 0.0) && close(cast[3], 1.0));
+    assert!(close(both.pixel(87, 50)[3], 0.0));
+    let alone = render(&square("shadow(20, 0, 0, #0000FF)"));
+    assert!(close(alone.pixel(83, 50)[3], 0.0));
+    // The other order outlines the shape together with its shadow.
+    let reversed = render(&square("shadow(20, 0, 0, #0000FF) outline(5, #FF0000)"));
+    let around_shadow = reversed.pixel(83, 50);
+    assert!(close(around_shadow[0], 1.0) && close(around_shadow[2], 0.0));
+}
+
+#[test]
+fn a_wide_blur_is_close_to_the_gaussian() {
+    // Half a plane of white, blurred: across the edge the alpha follows the
+    // Gaussian's cumulative curve. A radius of 16 is a deviation of 8.
+    let edge = document(
+        "",
+        "",
+        r##"<svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration"
+             filter="blur(16)"><rect x="50" y="-100" width="300" height="300" fill="#FFFFFF"/></svg>"##,
+    );
+    let blurred = render(&edge);
+    let erf = |x: f64| {
+        // Abramowitz and Stegun 7.1.26, good to 1.5e-7.
+        let t = 1.0 / (1.0 + 0.3275911 * x.abs());
+        let poly = t
+            * (0.254829592
+                + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+        (1.0 - poly * (-x * x).exp()) * x.signum()
+    };
+    for x in 30..70u32 {
+        let centre = f64::from(x) + 0.5 - 50.0;
+        let want = 0.5 * (1.0 + erf(centre / (8.0 * std::f64::consts::SQRT_2)));
+        let got = f64::from(blurred.pixel(x, 50)[3]);
+        assert!((got - want).abs() < 0.02, "at {x}: {got} against {want}");
+    }
+}

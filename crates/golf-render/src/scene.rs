@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use golf_core::{
-    Diagnostic, Document, Element, ElementKind, Entry, Phase, Rational, ResolvedAnimation, Timeline,
+    Diagnostic, Document, Element, ElementKind, Entry, Filter, Phase, Rational, ResolvedAnimation,
+    Timeline,
 };
 use tiny_skia::{FillRule, Path, Rect, Transform};
 
@@ -515,9 +516,25 @@ impl Scene {
             };
         }
 
-        let filter = self
+        // A filter list that does not parse, or names a colour that is not
+        // one, is no filter at all; the validator reports it.
+        let filters: Vec<(Filter, [f32; 4])> = self
             .value(frame, e, "filter")
-            .and_then(|f| Filter::parse(&f));
+            .and_then(|f| Filter::parse_list(&f).ok())
+            .and_then(|list| {
+                list.into_iter()
+                    .map(|filter| {
+                        let tint = match &filter {
+                            Filter::Shadow { colour, .. } | Filter::Outline { colour, .. } => {
+                                self.space.graphics8(svg::colour(colour)?)
+                            }
+                            Filter::Blur { .. } => [0.0; 4],
+                        };
+                        Some((filter, tint))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let blend = self
             .value(frame, e, "blend")
             .and_then(|b| BlendMode::parse(&b))
@@ -526,7 +543,7 @@ impl Scene {
         // Elements reached through <use> are left to the <use> that draws
         // them, and an element that blends with what is under it cannot be
         // drawn anywhere else first.
-        let plain = opacity >= 1.0 && filter.is_none() && blend == BlendMode::Normal;
+        let plain = opacity >= 1.0 && filters.is_empty() && blend == BlendMode::Normal;
         let timed = frame.entries.contains_key(&std::ptr::from_ref(e));
         if plain && (!timed || self.mixes(e)) {
             return self.content(frame, e, ts, target);
@@ -562,27 +579,35 @@ impl Scene {
         let mut own = self.scratch();
         self.content(frame, e, ts, &mut own)?;
         let (sx, sy) = self.canvas.get_scale();
-        let drawn = match filter {
-            None => own,
-            Some(Filter::Blur { radius }) => {
-                own.gaussian_blur(radius / 2.0 * sx, radius / 2.0 * sy);
-                own
+        // Each filter works on the picture the one before it left.
+        let mut drawn = own;
+        for (filter, tint) in filters {
+            let (sx, sy) = (f64::from(sx), f64::from(sy));
+            match filter {
+                Filter::Blur { radius } => {
+                    drawn.gaussian_blur((radius / 2.0 * sx) as f32, (radius / 2.0 * sy) as f32);
+                }
+                Filter::Shadow { dx, dy, blur, .. } => {
+                    let mut under = self.scratch();
+                    let offset = ((dx * sx).round() as i64, (dy * sy).round() as i64);
+                    under.draw_shadow(
+                        &drawn,
+                        offset,
+                        tint,
+                        (blur / 2.0 * sx) as f32,
+                        (blur / 2.0 * sy) as f32,
+                    );
+                    under.draw(&drawn, 1.0);
+                    self.recycle(std::mem::replace(&mut drawn, under));
+                }
+                Filter::Outline { width, .. } => {
+                    let mut under = self.scratch();
+                    under.draw_outline(&drawn, (width * sx) as f32, (width * sy) as f32, tint);
+                    under.draw(&drawn, 1.0);
+                    self.recycle(std::mem::replace(&mut drawn, under));
+                }
             }
-            Some(Filter::Shadow {
-                dx,
-                dy,
-                blur,
-                colour,
-            }) => {
-                let mut shadow = self.scratch();
-                let offset = ((dx * sx).round() as i64, (dy * sy).round() as i64);
-                let tint = self.space.graphics8(colour);
-                shadow.draw_shadow(&own, offset, tint, blur / 2.0 * sx, blur / 2.0 * sy);
-                shadow.draw(&own, 1.0);
-                self.recycle(own);
-                shadow
-            }
-        };
+        }
         target.blend(&drawn, opacity, blend);
         self.keep(id, key, &drawn);
         self.recycle(drawn);
@@ -850,42 +875,6 @@ fn image_sources(e: &Element, out: &mut Vec<String>) {
     }
 }
 
-/// The two filters GOLF defines. Lengths are in canvas units.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Filter {
-    Shadow {
-        dx: f32,
-        dy: f32,
-        blur: f32,
-        colour: [u8; 4],
-    },
-    Blur {
-        radius: f32,
-    },
-}
-
-impl Filter {
-    fn parse(text: &str) -> Option<Filter> {
-        let text = text.trim();
-        if let Some(args) = text.strip_prefix("blur(").and_then(|a| a.strip_suffix(')')) {
-            let radius: f32 = args.trim().parse().ok()?;
-            return (radius >= 0.0).then_some(Filter::Blur { radius });
-        }
-        let args = text.strip_prefix("shadow(")?.strip_suffix(')')?;
-        // The colour comes last and may itself contain commas, as rgb() does.
-        let mut parts = args.splitn(4, ',');
-        let mut next = || parts.next()?.trim().parse::<f32>().ok();
-        let (dx, dy, blur) = (next()?, next()?, next()?);
-        let colour = svg::colour(parts.next()?)?;
-        (blur >= 0.0).then_some(Filter::Shadow {
-            dx,
-            dy,
-            blur,
-            colour,
-        })
-    }
-}
-
 /// The animated value of an attribute, or `None` while the animation has not
 /// started. `base` is the value the attribute has without this animation.
 fn sample(animation: &ResolvedAnimation, time: Rational, base: Option<&str>) -> Option<String> {
@@ -973,30 +962,5 @@ mod tests {
         // Different shapes cannot be blended: hold the start value.
         assert_eq!(interpolate("rotate(10)", "scale(2)", 0.5), "rotate(10)");
         assert_eq!(interpolate("#fff", "#000", 0.5), "#fff");
-    }
-
-    #[test]
-    fn parses_the_two_filters() {
-        assert_eq!(
-            Filter::parse("shadow(0, 4, 12, #00000099)"),
-            Some(Filter::Shadow {
-                dx: 0.0,
-                dy: 4.0,
-                blur: 12.0,
-                colour: [0, 0, 0, 0x99]
-            })
-        );
-        assert_eq!(
-            Filter::parse("shadow(1,2,3,rgb(255, 0, 0))"),
-            Some(Filter::Shadow {
-                dx: 1.0,
-                dy: 2.0,
-                blur: 3.0,
-                colour: [255, 0, 0, 255]
-            })
-        );
-        assert_eq!(Filter::parse("blur(8)"), Some(Filter::Blur { radius: 8.0 }));
-        assert_eq!(Filter::parse("glow(3)"), None);
-        assert_eq!(Filter::parse("blur(-1)"), None);
     }
 }
