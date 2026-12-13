@@ -43,6 +43,7 @@ The second is the fallback for the third: a viewer whose player does not support
 | [`examples/`](examples/) | Example `.gol` documents, with the fonts and images they use |
 | [`crates/golf-core/`](crates/golf-core/) | Rust library: XML parsing, exact rational time, the timing engine, string tables, aspect variants and the validator |
 | [`crates/golf-render/`](crates/golf-render/) | Rust library: the reference renderer, in software |
+| [`crates/golf-gl/`](crates/golf-gl/) | Rust library: draws a frame on a graphics chip, through OpenGL ES 2 or 3. The processor shapes and outlines; the chip blurs, composites and converts. No player uses it yet |
 | [`crates/golf-wasm/`](crates/golf-wasm/) | The renderer as a WebAssembly module, and [`golf-player.js`](crates/golf-wasm/web/golf-player.js), which draws a document over a `<video>` in the browser |
 | [`crates/golf-mpv/`](crates/golf-mpv/) | A plugin for the mpv player that draws a `.gol` file over the video it sits beside |
 | [`crates/golf-capi/`](crates/golf-capi/) | The renderer behind a C interface, [`golf.h`](crates/golf-capi/include/golf.h), for player plugins |
@@ -97,6 +98,14 @@ cargo run --release -p golf-render --example blur_cap            # or -- 1920x10
 ```
 
 In a device's browser, serve [`blur-cap.html`](crates/golf-wasm/web/blur-cap.html) with `golf_wasm.wasm` and `fonts/Inter-Bold.woff2` beside it and open it there. Each prints a table of the time a frame takes at each blur, to paste into a report.
+
+A player that draws straight to the screen can leave the compositing to the graphics chip with [`golf-gl`](crates/golf-gl/). The `blur_cap_gl` example times the same moving line through it:
+
+```sh
+cargo run --release -p golf-gl --example blur_cap_gl             # or -- 1920x1080
+```
+
+On a Raspberry Pi 3, whose chip takes OpenGL ES 2 only, a frame at 1080p with a shadow at the blur cap takes 20 ms that way, with the processor busy for 6 of them, against 24 ms on the processor alone. The picture is within a code value or two of the reference renderer's, not the same to the bit, and reading it back into memory costs far more than drawing it, so this is for a window or a canvas, not for a player that is handed bitmaps. No player in this repository uses it yet.
 
 It is not a conformance reference yet:
 
