@@ -25,7 +25,7 @@ pub use colour::{linear_to_srgb, srgb_to_linear, ColourSpace, Encoding};
 pub use image::Image;
 pub use live::LiveScene;
 pub use scene::{
-    blur_kernel, LinkArea, Node, Pixels, Plan, PlanFilter, PlanOptions, RenderError, Scene,
-    SceneOptions, Tile,
+    blur_kernel, blur_passes, LinkArea, Node, Pixels, Plan, PlanFilter, PlanOptions, RenderError,
+    Scene, SceneOptions, Tile,
 };
 pub use surface::{BlendMode, Bounds, Depth, Surface};

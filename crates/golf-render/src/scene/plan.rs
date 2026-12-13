@@ -84,15 +84,16 @@ pub enum PlanFilter {
 /// What whoever carries out a plan can do.
 #[derive(Clone, Copy, Debug)]
 pub struct PlanOptions {
-    /// The furthest a blur may spread, in pixels (see [`blur_kernel`]). An
-    /// element with a wider blur comes as a finished picture.
-    pub max_blur_reach: usize,
+    /// The most samples one pass of a blur may take (see [`blur_passes`]).
+    /// An element with a blur too wide for that comes as a finished
+    /// picture.
+    pub max_blur_samples: usize,
 }
 
 impl Default for PlanOptions {
     fn default() -> Self {
         PlanOptions {
-            max_blur_reach: usize::MAX,
+            max_blur_samples: usize::MAX,
         }
     }
 }
@@ -102,6 +103,20 @@ impl Default for PlanOptions {
 /// the sum of `weights[i] * input[x + i - before]`.
 pub fn blur_kernel(sigma: f32) -> (Vec<f32>, usize) {
     surface::blur_kernel(sigma)
+}
+
+/// The same blur as passes of no more than `most` samples each, to run one
+/// after another, each as [`blur_kernel`] gives its weights: the fewest
+/// passes the reference renderer's own steps go into. `None` when one of
+/// those steps alone takes more than `most` samples.
+pub fn blur_passes(sigma: f32, most: usize) -> Option<Vec<(Vec<f32>, usize)>> {
+    surface::blur_passes(sigma, most)
+}
+
+/// Whether a blur can be had in passes as short as the options ask.
+fn fits(sigma_x: f32, sigma_y: f32, options: &PlanOptions) -> bool {
+    let most = options.max_blur_samples;
+    blur_passes(sigma_x, most).is_some() && blur_passes(sigma_y, most).is_some()
 }
 
 impl Scene {
@@ -180,9 +195,8 @@ impl Scene {
                     colour,
                 } => {
                     let (sigma_x, sigma_y) = ((blur / 2.0 * sx) as f32, (blur / 2.0 * sy) as f32);
-                    let reach = blur_kernel(sigma_x).1.max(blur_kernel(sigma_y).1);
                     match svg::colour(colour) {
-                        Some(colour) if reach <= options.max_blur_reach => {
+                        Some(colour) if fits(sigma_x, sigma_y, options) => {
                             filters.push(PlanFilter::Shadow {
                                 dx: (dx * sx).round() as i32,
                                 dy: (dy * sy).round() as i32,
@@ -197,8 +211,7 @@ impl Scene {
                 Filter::Blur { radius } => {
                     let (sigma_x, sigma_y) =
                         ((radius / 2.0 * sx) as f32, (radius / 2.0 * sy) as f32);
-                    let reach = blur_kernel(sigma_x).1.max(blur_kernel(sigma_y).1);
-                    if reach <= options.max_blur_reach {
+                    if fits(sigma_x, sigma_y, options) {
                         filters.push(PlanFilter::Blur { sigma_x, sigma_y });
                     } else {
                         whole = true;

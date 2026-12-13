@@ -1228,28 +1228,44 @@ pub(crate) fn coverage(
 /// sample itself: see [`crate::blur_kernel`]. For a wide blur they are the
 /// three boxes run one after another.
 pub(crate) fn blur_kernel(sigma: f32) -> (Vec<f32>, usize) {
-    match Blur::new(sigma) {
+    let mut passes = blur_passes(sigma, usize::MAX).unwrap_or_default();
+    passes.pop().unwrap_or((vec![1.0], 0))
+}
+
+/// A blur along one axis as passes of no more than `most` samples each,
+/// run one after another: see [`crate::blur_passes`]. A wide blur is three
+/// boxes, and as many of those as fit go into each pass.
+pub(crate) fn blur_passes(sigma: f32, most: usize) -> Option<Vec<(Vec<f32>, usize)>> {
+    let boxes = match Blur::new(sigma) {
         Blur::Exact(kernel) => {
             let before = kernel.len() / 2;
-            (kernel, before)
+            return (kernel.len() <= most).then(|| vec![(kernel, before)]);
         }
-        Blur::Boxes(boxes) => {
-            let (mut weights, mut reach_before) = (vec![1.0f32], 0);
-            for (before, after) in boxes {
+        Blur::Boxes(boxes) => boxes,
+    };
+    let mut passes: Vec<(Vec<f32>, usize)> = Vec::new();
+    for (before, after) in boxes {
+        let width = before + after + 1;
+        if width > most {
+            return None;
+        }
+        match passes.last_mut() {
+            Some((weights, reach_before)) if weights.len() + width - 1 <= most => {
                 // Output x of a box sums inputs x - before to x + after.
-                let k = 1.0 / (before + after + 1) as f32;
-                let mut next = vec![0.0f32; weights.len() + before + after];
+                let k = 1.0 / width as f32;
+                let mut next = vec![0.0f32; weights.len() + width - 1];
                 for (i, w) in weights.iter().enumerate() {
-                    for slot in &mut next[i..=i + before + after] {
+                    for slot in &mut next[i..i + width] {
                         *slot += w * k;
                     }
                 }
-                weights = next;
-                reach_before += before;
+                *weights = next;
+                *reach_before += before;
             }
-            (weights, reach_before)
+            _ => passes.push((vec![1.0 / width as f32; width], before)),
         }
     }
+    Some(passes)
 }
 
 /// The least and greatest x of a four-cornered shape between two heights,
@@ -1975,5 +1991,46 @@ mod tests {
         same.draw_outline(&dot, 0.0, 0.0, [1.0; 4]);
         assert_eq!(same.pixel(15, 15)[3], 1.0);
         assert_eq!(same.pixel(16, 15)[3], 0.0);
+    }
+
+    /// A blur in passes is the blur: the passes run one after another give
+    /// the whole kernel, and none takes more samples than asked.
+    #[test]
+    fn a_blur_in_passes_is_the_blur() {
+        for sigma in [0.0, 0.5, 1.9, 2.0, 6.0, 12.0, 12.5, 24.0, 30.0] {
+            let (whole, whole_before) = blur_kernel(sigma);
+            assert_eq!(
+                blur_passes(sigma, usize::MAX).unwrap(),
+                vec![(whole.clone(), whole_before)]
+            );
+            for most in [16, 32, 64] {
+                let Some(passes) = blur_passes(sigma, most) else {
+                    // Not even one box fits.
+                    assert!(whole.len() > 3 * most - 2, "sigma {sigma} in {most}");
+                    continue;
+                };
+                let (mut weights, mut before) = (vec![1.0f32], 0);
+                for (pass, pass_before) in &passes {
+                    assert!(pass.len() <= most, "sigma {sigma} in {most}");
+                    let mut next = vec![0.0f32; weights.len() + pass.len() - 1];
+                    for (i, w) in weights.iter().enumerate() {
+                        for (slot, p) in next[i..].iter_mut().zip(pass) {
+                            *slot += w * p;
+                        }
+                    }
+                    weights = next;
+                    before += pass_before;
+                }
+                assert_eq!(before, whole_before, "sigma {sigma} in {most}");
+                assert_eq!(weights.len(), whole.len(), "sigma {sigma} in {most}");
+                for (a, b) in weights.iter().zip(&whole) {
+                    assert!((a - b).abs() < 1e-5, "sigma {sigma} in {most}");
+                }
+            }
+        }
+        // The cap at 3840x2160 is a standard deviation of 12 pixels: more
+        // than 64 samples at once, and two passes of no more.
+        assert!(blur_kernel(12.0).0.len() > 64);
+        assert_eq!(blur_passes(12.0, 64).unwrap().len(), 2);
     }
 }

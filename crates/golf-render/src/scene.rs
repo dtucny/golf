@@ -24,7 +24,7 @@ use crate::text::{self, Align, Font, TextBlock};
 
 mod plan;
 
-pub use plan::{blur_kernel, Node, Pixels, Plan, PlanFilter, PlanOptions, Tile};
+pub use plan::{blur_kernel, blur_passes, Node, Pixels, Plan, PlanFilter, PlanOptions, Tile};
 
 /// Why a document could not be rendered.
 #[derive(Debug)]
