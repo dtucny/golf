@@ -50,7 +50,7 @@ SCHEMA = "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.jso
 PICKER = re.compile(r"[ \t]*/\*@PICKER@\*/.*?/\*@END@\*/\n?", re.S)
 # Elements whose begin, end and dur place something on the timeline. The
 # same attributes on animations say how the thing moves, not when it is there.
-UNTIMED = {"animate", "keyframes", "k", "set"}
+UNTIMED = {"animate", "keyframes", "track", "k", "set"}
 
 
 def fail(message):

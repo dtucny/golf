@@ -123,6 +123,9 @@ pub enum AnimationKind {
     Animate,
     /// `<keyframes>`: one attribute through several `<k>` points.
     Keyframes,
+    /// `<track>`: a transform sampled at every frame, as a motion tracker
+    /// writes it.
+    Track,
 }
 
 #[derive(Clone, Debug, PartialEq)]

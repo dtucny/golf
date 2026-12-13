@@ -379,6 +379,7 @@ impl Parser {
         let kind = match node.name.as_str() {
             "animate" => AnimationKind::Animate,
             "keyframes" => AnimationKind::Keyframes,
+            "track" => AnimationKind::Track,
             _ => return None,
         };
         let mut animation = Animation {

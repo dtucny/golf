@@ -131,12 +131,33 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `use` | `layer`, `group` | Instance of a `defs` graphic | `href`, `x`, `y`, `transform` |
 | `animate` | any visual element | Tween one attribute | `attr`, `from`, `to`, `begin`, `dur`, `ease`, `repeat` |
 | `keyframes` | any visual element | Multi-point animation of one attribute | `attr`, `ease`; children `<k t value ease>` |
+| `track` | any visual element | A transform sampled at every frame, as a motion tracker writes it | `values`, `kind`, `begin`, `rate`, `repeat` |
 
 **Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
 
 **Spelling.** Names and keywords use English spelling, which is the primary form: `colourSpace`, `centre`, and `colour` wherever it appears in a name. The American spelling (`colorSpace`, `center`, `color`) is an accepted alternative that readers must treat as identical. Tools that write GOLF should emit the English form.
 
 **Easing.** `ease` takes `linear`, `in`, `out`, `in-out`, `step-start`, `step-end` or `cubic-bezier(x1,y1,x2,y2)`, matching CSS definitions.
+
+**Tracks.** A `track` attaches an item to something that moves in the video. It carries one sample for each frame, which is what a motion tracker produces, in one attribute instead of one element for each frame:
+
+```xml-fragment
+<track begin="120f" kind="translate" values="812,340 815,338 819,335 824,331"/>
+```
+
+- `values` holds the samples, separated by white space. A sample is a fixed count of numbers separated by commas, with no white space inside it. There must be at least two samples.
+- `kind` says what the numbers of a sample are:
+
+  | `kind` | Numbers in a sample | The transform it stands for |
+  | --- | --- | --- |
+  | `translate` (default) | `x,y` | `translate(x, y)` |
+  | `translate-scale-rotate` | `x,y,scale,degrees` | `translate(x, y) rotate(degrees) scale(scale)` |
+  | `matrix` | `a,b,c,d,e,f` | `matrix(a, b, c, d, e, f)` |
+
+- The first sample is at `begin`, which is relative to the element as in `animate` and defaults to 0. Each sample after it is one frame later. The frame is one at the document's `frameRate`, or at the track's own `rate` when the tracked footage ran at a different rate; `rate` takes the same rational form as `frameRate`.
+- A track animates `transform` and nothing else, so `attr` may be omitted. It takes no `ease`.
+
+A track means exactly what a `keyframes` element on `transform` means that has one `<k>` for each sample, at that sample's time, with linear easing. Everything else follows from that: before the first sample the track has no effect, after the last the item keeps the last sample's transform, a frame that falls between two samples takes the straight line between them, and `repeat` works as it does for `keyframes`. A rotation is interpolated as a number, so a tracker should write angles that run on past 360 instead of wrapping to 0.
 
 **Blend modes.** `blend` takes `normal` (default), `multiply`, `screen`, `overlay`, `darken`, `lighten` or `add`, composited in linear light (see Graphics profile).
 
@@ -250,7 +271,7 @@ A conforming renderer produces output within a defined tolerance of the referenc
 
 | Profile | Adds | Target players |
 | --- | --- | --- |
-| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, anchors, string tables | Any player, including TVs and set-top boxes |
+| `core` | Text, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables | Any player, including TVs and set-top boxes |
 | `vector` | Inline SVG subset, gradients, `use`/`defs`, filters (`shadow` and `blur`) | Desktop, mobile and web players |
 | `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces | Editing tools and high-end players |
 
@@ -377,7 +398,7 @@ These points were open in the first draft and are now settled.
 | Spelling of names | English is primary; American spelling is an accepted alternative (see Element reference). |
 | Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms (see Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
-| Motion tracking | GOLF will define a `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means. It is still to be written (see Open questions). |
+| Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
 | Filter tiers | A filter's profile follows what it costs the player, not its name. One function serves every tier, and a player that cannot draw a filter as written draws a defined fallback instead of refusing the file (see Filter tiers). |
 | Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |
 
@@ -397,7 +418,7 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 
 ## Open questions
 
-- **Motion tracking.** A `track` element is decided (see Decisions); its syntax is to be written. Still undecided is perspective: a graphic pinned to a wall or a screen needs a corner pin, which GOLF's 2D transforms cannot express.
+- **Perspective.** A `track` follows position, scale and rotation. A graphic pinned to a wall or a screen needs a corner pin, which GOLF's 2D transforms cannot express. Whether to add one is undecided.
 - **Link syntax.** How an item carries a link, how a time in the video or a chapter is named as a target, and what a player shows to say an item can be followed.
 - **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
 - **Filters.** The list of filters and their fallbacks is not final. See below.
