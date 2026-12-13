@@ -8,6 +8,7 @@ use crate::diagnostic::Diagnostic;
 use crate::filter::Filter;
 use crate::link::Link;
 use crate::model::{parse_aspect, Document, Element, ElementKind, Pos, Profile, SetOverride};
+use crate::pin::{pin_box, pin_is_convex, pin_points};
 use crate::time::{FrameRate, Rational};
 use crate::timing::{element_interval, resolve_animation, time_attr, Interval};
 
@@ -487,6 +488,7 @@ impl<'a> Checker<'a> {
                 self.filter(value, animation.pos);
             }
         }
+        self.pin(e);
         if let Some(blend) = e.attr("blend") {
             self.keyword(e, "blend", &BLEND_MODES);
             if blend.trim() != "normal" {
@@ -807,6 +809,69 @@ impl<'a> Checker<'a> {
                 }
             }
             Ok(_) => {}
+        }
+    }
+
+    /// The corner pin, on an element or a `style`.
+    fn pin(&mut self, e: &Element) {
+        let animated = e.animations.iter().any(|a| {
+            a.attr("attr") == Some("pin") || a.attr("kind").map(str::trim) == Some("corner-pin")
+        });
+        if e.attr("pin").is_some() || animated {
+            self.need(Profile::Full, "a corner pin", e.pos);
+            if let Some(other) = ["anchor", "transform", "origin"]
+                .into_iter()
+                .find(|a| e.attr(a).is_some())
+            {
+                self.warning(
+                    "layout",
+                    e.pos,
+                    format!("`{other}` has no effect on an element with `pin`; the pin places it"),
+                );
+            }
+        } else if e.attr("pinBox").is_some() {
+            self.warning("layout", e.pos, "`pinBox` has no effect without `pin`");
+        }
+        let keys = e
+            .animations
+            .iter()
+            .filter(|a| a.attr("attr") == Some("pin"))
+            .flat_map(|a| {
+                [a.attr("from"), a.attr("to")]
+                    .into_iter()
+                    .flatten()
+                    .chain(a.keys.iter().filter_map(|k| k.attr("value")))
+            });
+        let values: Vec<&str> = e.attr("pin").into_iter().chain(keys).collect();
+        for pin in values {
+            match pin_points(pin) {
+                None => self.error(
+                    "number",
+                    e.pos,
+                    format!(
+                        "`pin` is `{pin}`; expected eight numbers: the x and y of the top-left, top-right, bottom-right and bottom-left corners"
+                    ),
+                ),
+                Some(points) if !pin_is_convex(&points) => self.warning(
+                    "layout",
+                    e.pos,
+                    format!(
+                        "`pin` is `{pin}`, whose corners are not those of a convex shape; nothing is drawn"
+                    ),
+                ),
+                Some(_) => {}
+            }
+        }
+        if let Some(text) = e.attr("pinBox") {
+            if pin_box(text).is_none() {
+                self.error(
+                    "number",
+                    e.pos,
+                    format!(
+                        "`pinBox` is `{text}`; expected `x y width height`, with a width and height above 0"
+                    ),
+                );
+            }
         }
     }
 

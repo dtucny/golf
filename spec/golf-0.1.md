@@ -123,8 +123,8 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `s` | `strings` | One localised string | `key` |
 | `variant` | `head` | Overrides for another aspect ratio | `aspect`, then `<set ref attr value>` children |
 | `body` | `golf` | Timeline content | (none) |
-| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, `link`, `hoverStyle`, transform |
-| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `opacity`, `link`, `hoverStyle` |
+| `layer` | `body` | Timed compositing layer | `id`, `z`, `begin`, `end`/`dur`, `opacity`, `blend`, `anchor`, `link`, `hoverStyle`, transform, `pin` |
+| `group` | `layer`, `group` | Groups items for a shared transform or timing | `id`, `begin`, `end`/`dur`, `transform`, `origin`, `pin`, `pinBox`, `opacity`, `link`, `hoverStyle` |
 | `text` | `layer`, `group` | A run or block of text | `id`, `key` or inline text, `style`, `x`, `y`, `width`, `align`, `fit`, `box`, `role`, `alt` |
 | `svg` | `layer`, `group` | Inline vector graphic in the SVG profile | standard SVG attributes within the profile |
 | `image` | `layer`, `group` | Raster image | `src`, `x`, `y`, `width`, `height`, `alt` |
@@ -134,6 +134,25 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
 | `track` | any visual element | A transform sampled at every frame, as a motion tracker writes it | `values`, `kind`, `begin`, `rate`, `repeat` |
 
 **Transforms.** The `transform` attribute takes SVG transform syntax (`translate`, `scale`, `rotate`, `skewX`, `skewY`, `matrix`). The `origin` attribute sets the pivot, either in canvas units or as a keyword (`centre`).
+
+**Corner pin.** A transform keeps parallel lines parallel, so it cannot put a graphic on a wall or a screen that the camera sees from an angle. `pin` can: it names the four points that the corners of an element's box go to, and the element is drawn as a flat picture looks with its corners there.
+
+```xml-fragment
+<group pin="300 200  1500 330  1460 860  340 930" pinBox="0 0 1600 900">
+  <image src="slides/3.png" x="0" y="0" width="1600" height="900" alt="Slide 3: results"/>
+</group>
+```
+
+- `pin` is eight numbers, separated by white space or commas: the x and y of where the box's top-left, top-right, bottom-right and bottom-left corners go, in that order. The points are in the coordinates of what the element is inside, as its `x` and `y` would be: canvas units for an item in a layer with no transform.
+- `pinBox` is the box that is pinned, as `x y width height` in the element's own coordinates. Without it the box is the one round what the element draws: the area of an `svg` or `image`, the glyphs of a `text` with its plate, or everything in a group. Give `pinBox` whenever the content can change size, as text does from one language to the next, or the pin will stretch whatever is there to fill the four points.
+- The picture is the projective map of the flat one: the map that takes the box's corners to the four points and keeps straight lines straight. The middle of the box lands where the diagonals of the four points cross, not half way between them, which is what makes the far side look far.
+- Only what is inside the box is drawn. A shadow or an outline that reaches beyond it is cut off at its edge; make the box larger to keep it.
+- The element's `opacity` and `blend` apply to the pinned picture. Its `filter` applies to the flat one, before it is pinned, and so does everything inside it, a `backdrop` filter included: a `backdrop` in a pinned element has no picture under it and draws its colour alone.
+- A pinned element is placed by its pin. Its own `anchor`, `transform` and `origin` have no effect; the transforms of what it is inside apply to the four points as they do to anything else.
+- The four points must be the corners of a convex shape, which is all a flat rectangle can look like. For any other four points, a bow tie or three in a line, the element is not drawn. The corners may run either way round: anticlockwise, the picture is seen from behind, mirrored.
+- `pin` is a presentation attribute. It can be animated: two pins are interpolated corner by corner, number by number. A `track` of kind `corner-pin` carries one pin for each frame, which is what a planar tracker writes (see Tracks).
+- A link on a pinned element is followed from the four points, and a link inside one from where the pin shows it.
+- A corner pin needs the `full` profile.
 
 **Spelling.** Names and keywords use English spelling, which is the primary form: `colourSpace`, `centre`, and `colour` wherever it appears in a name. The American spelling (`colorSpace`, `center`, `color`) is an accepted alternative that readers must treat as identical. Tools that write GOLF should emit the English form.
 
@@ -153,11 +172,12 @@ The namespace is `urn:x-golf:0.1` until a permanent one is chosen. The root is `
   | `translate` (default) | `x,y` | `translate(x, y)` |
   | `translate-scale-rotate` | `x,y,scale,degrees` | `translate(x, y) rotate(degrees) scale(scale)` |
   | `matrix` | `a,b,c,d,e,f` | `matrix(a, b, c, d, e, f)` |
+  | `corner-pin` | `x1,y1,x2,y2,x3,y3,x4,y4` | The `pin` with those four points (see Corner pin) |
 
 - The first sample is at `begin`, which is relative to the element as in `animate` and defaults to 0. Each sample after it is one frame later. The frame is one at the document's `frameRate`, or at the track's own `rate` when the tracked footage ran at a different rate; `rate` takes the same rational form as `frameRate`.
-- A track animates `transform` and nothing else, so `attr` may be omitted. It takes no `ease`.
+- A track animates `transform` and nothing else, or `pin` and nothing else when its kind is `corner-pin`, so `attr` may be omitted. It takes no `ease`.
 
-A track means exactly what a `keyframes` element on `transform` means that has one `<k>` for each sample, at that sample's time, with linear easing. Everything else follows from that: before the first sample the track has no effect, after the last the item keeps the last sample's transform, a frame that falls between two samples takes the straight line between them, and `repeat` works as it does for `keyframes`. A rotation is interpolated as a number, so a tracker should write angles that run on past 360 instead of wrapping to 0.
+A track means exactly what a `keyframes` element on the same attribute means that has one `<k>` for each sample, at that sample's time, with linear easing. Everything else follows from that: before the first sample the track has no effect, after the last the item keeps the last sample's transform, a frame that falls between two samples takes the straight line between them, and `repeat` works as it does for `keyframes`. A rotation is interpolated as a number, so a tracker should write angles that run on past 360 instead of wrapping to 0.
 
 **Links.** A layer, group or item may carry `link`, which says where following it takes the viewer. It takes one of three forms:
 
@@ -347,7 +367,7 @@ A conforming renderer produces output within a defined tolerance of the referenc
 | --- | --- | --- |
 | `core` | Text with its `box`, images, layers, transforms, opacity, `animate`, `keyframes`, `track`, anchors, string tables, `outline`, and `shadow` up to the blur cap | Any player, including TVs and set-top boxes |
 | `vector` | Inline SVG subset, gradients, `use`/`defs`, `shadow` of any blur, `blur` | Desktop, mobile and web players |
-| `full` | Clip paths, masks, blend modes other than `normal`, HDR colour spaces, `backdrop` | Editing tools and high-end players |
+| `full` | Clip paths, masks, blend modes other than `normal`, corner pins, HDR colour spaces, `backdrop` | Editing tools and high-end players |
 
 **Interactivity.** Interactive features are optional in every profile. A player may choose not to implement them, and a document must still render correctly, as a non-interactive overlay, in a player that ignores them. Interactivity means links and nothing more: an item may link to a web address or to a time in the video, such as the start of a chapter (see Links in the Element reference). GOLF does not define polls, forms or any other way to collect input.
 
@@ -483,6 +503,7 @@ These points were open in the first draft and are now settled.
 | Interactivity | In scope as an optional feature that players may choose not to implement, and limited to links: to a web address, or to a time in the video such as a chapter. No polls or forms. A link is the `link` attribute, and `hoverStyle` is how it looks while pointed at (see Element reference and Rendering and conformance). |
 | Live streaming | GOLF will support live graphics such as scores and tickers. Values are pushed into a document that is sent once; a document never fetches data itself. The mechanism is still to be designed (see Open questions). |
 | Motion tracking | A `track` element: a compact list of per-frame samples that means exactly what a `keyframes` element with one linear key per sample means (see Element reference). |
+| Perspective | A corner pin: `pin` names the four points an element's box goes to, and a `track` of kind `corner-pin` carries one pin for each frame. It is the map of a flat picture, not a 3D scene: there is no camera, depth or lighting. `full` profile. |
 | Filters | `shadow`, `outline`, `blur` and `backdrop`, in a list applied in order. What a profile must draw exactly follows what a filter costs the player, not its name, and a player draws a defined fallback for the rest instead of refusing the file (see Graphics profile). |
 | Licence | The specification text is under CC BY 4.0. Code, including the reference renderer, is under MIT or Apache 2.0, at the user's choice. |
 
@@ -502,7 +523,6 @@ This was a web search and a registry lookup, not a trademark search. Still to do
 
 ## Open questions
 
-- **Perspective.** A `track` follows position, scale and rotation. A graphic pinned to a wall or a screen needs a corner pin, which GOLF's 2D transforms cannot express. Whether to add one is undecided.
 - **Live updates.** Segmented mode handles adaptive streaming, but an update then waits for the next segment, and every segment repeats the `head`. The direction is a template: the document is sent once, and small updates then set string keys and attributes, the two things `strings` and `set` already change. An update can arrive in the stream, stamped with a media time, or be pushed by the host, for example by a script on the page that holds a web player. Undecided: whether an update may add or remove layers, how a viewer who joins part-way gets the current values, how updates are carried in each container, and what a player offers a host that pushes values.
 - **The blur cap.** A `core` player must draw a shadow blur up to 1/90 of the canvas height. The figure comes from the reference renderer on a desktop processor, where a moving line of text with a shadow at the cap takes about 1.6 ms a frame at 1080p and 7 ms at 4K. It needs measuring on television and set-top hardware before it is fixed.
 

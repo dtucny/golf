@@ -5,6 +5,7 @@ use tiny_skia::{FillRule, Mask, Path, Transform};
 
 use crate::colour::ColourSpace;
 use crate::image::Image;
+use crate::project::Projection;
 
 /// A rectangle of pixels, half-open: `x0..x1` by `y0..y1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -534,6 +535,132 @@ impl Surface {
         self.mark(out);
     }
 
+    /// Draws a flat picture as it looks pinned to four points. This surface
+    /// must be empty. `flat` holds the picture in its top-left `size`
+    /// pixels, which need not be whole numbers; `to_flat` takes a point of
+    /// this surface to the point of `flat` it shows, and `quad` is where
+    /// the picture's corners land here.
+    ///
+    /// A sample is taken from `flat` by bilinear interpolation. A pixel
+    /// that shows the picture at about its own size or larger is one
+    /// sample, at its centre; one that shows it squeezed is the mean of up
+    /// to four samples each way, spread evenly over the pixel, as many as
+    /// there are flat pixels across it, to the nearest whole number. The picture's edge is a ramp one flat pixel
+    /// wide, so a pinned edge is as smooth as a drawn one.
+    pub(crate) fn draw_projected(
+        &mut self,
+        flat: &Surface,
+        size: (f64, f64),
+        to_flat: &Projection,
+        quad: [(f64, f64); 4],
+    ) {
+        debug_assert!(self.dirty.is_none());
+        let Some(source) = flat.dirty else { return };
+        let ys = quad.iter().map(|p| p.1);
+        let top = (ys.clone().fold(f64::INFINITY, f64::min) - 1.0).floor();
+        let bottom = (ys.fold(f64::NEG_INFINITY, f64::max) + 1.0).ceil();
+        let (y0, y1) = (top.max(0.0), bottom.min(f64::from(self.height)));
+        if y1 <= y0 || y1.is_nan() || y0.is_nan() {
+            return;
+        }
+        let stride = flat.width as usize;
+        // A pixel of the flat picture, or nothing outside what was drawn.
+        let tap = |x: i64, y: i64| -> [f32; 4] {
+            let inside = x >= i64::from(source.x0)
+                && x < i64::from(source.x1)
+                && y >= i64::from(source.y0)
+                && y < i64::from(source.y1);
+            if inside {
+                flat.px[y as usize * stride + x as usize]
+            } else {
+                [0.0; 4]
+            }
+        };
+        let (w, h) = size;
+        // One sample: the flat picture at a point, within its box.
+        let sample = |u: f64, v: f64, share: f32, sum: &mut [f32; 4]| {
+            let cover = (u + 0.5).clamp(0.0, 1.0)
+                * (w - u + 0.5).clamp(0.0, 1.0)
+                * (v + 0.5).clamp(0.0, 1.0)
+                * (h - v + 0.5).clamp(0.0, 1.0);
+            if cover <= 0.0 {
+                return;
+            }
+            let (fx, fy) = (u - 0.5, v - 0.5);
+            let (ix, iy) = (fx.floor(), fy.floor());
+            let (tx, ty) = ((fx - ix) as f32, (fy - iy) as f32);
+            let (ix, iy) = (ix as i64, iy as i64);
+            let taps = [
+                (tap(ix, iy), (1.0 - tx) * (1.0 - ty)),
+                (tap(ix + 1, iy), tx * (1.0 - ty)),
+                (tap(ix, iy + 1), (1.0 - tx) * ty),
+                (tap(ix + 1, iy + 1), tx * ty),
+            ];
+            for (pixel, weight) in taps {
+                let weight = weight * cover as f32 * share;
+                for c in 0..4 {
+                    sum[c] += pixel[c] * weight;
+                }
+            }
+        };
+        let m = to_flat.rows();
+        let mut marked: Option<Bounds> = None;
+        for y in y0 as u32..y1 as u32 {
+            // The pixels of this row that the four points can reach.
+            let Some((left, right)) = span(&quad, f64::from(y) - 1.0, f64::from(y) + 2.0) else {
+                continue;
+            };
+            let x0 = (left - 1.0).floor().max(0.0);
+            let x1 = (right + 1.0).ceil().min(f64::from(self.width));
+            if x1 <= x0 || x1.is_nan() || x0.is_nan() {
+                continue;
+            }
+            let (x0, x1) = (x0 as u32, x1 as u32);
+            let row = Bounds {
+                x0,
+                y0: y,
+                x1,
+                y1: y + 1,
+            };
+            marked = Some(marked.map_or(row, |b| b.union(row)));
+            let yc = f64::from(y) + 0.5;
+            for x in x0..x1 {
+                let xc = f64::from(x) + 0.5;
+                let depth = m[6] * xc + m[7] * yc + m[8];
+                if depth <= 1e-9 {
+                    continue;
+                }
+                let u = (m[0] * xc + m[1] * yc + m[2]) / depth;
+                let v = (m[3] * xc + m[4] * yc + m[5]) / depth;
+                // How many flat pixels one pixel here is, across and down.
+                let length = |a: f64, b: f64| (a * a + b * b).sqrt() / depth;
+                let across = length(m[0] - u * m[6], m[3] - v * m[6]);
+                let down = length(m[1] - u * m[7], m[4] - v * m[7]);
+                let count = |flat_pixels: f64| flat_pixels.round().clamp(1.0, 4.0) as u32;
+                let (nx, ny) = (count(across), count(down));
+                let mut sum = [0.0f32; 4];
+                if nx == 1 && ny == 1 {
+                    sample(u, v, 1.0, &mut sum);
+                } else {
+                    let share = 1.0 / (nx * ny) as f32;
+                    for j in 0..ny {
+                        for i in 0..nx {
+                            let sx = f64::from(x) + (f64::from(i) + 0.5) / f64::from(nx);
+                            let sy = f64::from(y) + (f64::from(j) + 0.5) / f64::from(ny);
+                            if let Some((u, v)) = to_flat.map(sx, sy) {
+                                sample(u, v, share, &mut sum);
+                            }
+                        }
+                    }
+                }
+                self.px[y as usize * self.width as usize + x as usize] = sum;
+            }
+        }
+        if let Some(b) = marked {
+            self.mark(b);
+        }
+    }
+
     /// Whether this surface was made from a video frame.
     pub fn holds_picture(&self) -> bool {
         self.picture
@@ -948,6 +1075,35 @@ impl Codes {
             None => (self.space.encode(linear) * 255.0 + 0.5) as u8,
         }
     }
+}
+
+/// The least and greatest x of a four-cornered shape between two heights,
+/// if it reaches between them at all.
+fn span(quad: &[(f64, f64); 4], top: f64, bottom: f64) -> Option<(f64, f64)> {
+    let mut found: Option<(f64, f64)> = None;
+    for i in 0..4 {
+        let (a, b) = (quad[i], quad[(i + 1) % 4]);
+        if a.1.max(b.1) < top || a.1.min(b.1) > bottom {
+            continue;
+        }
+        // The part of this edge between the two heights.
+        let at = |y: f64| {
+            if a.1 == b.1 {
+                a.0
+            } else {
+                a.0 + (b.0 - a.0) * (y.clamp(a.1.min(b.1), a.1.max(b.1)) - a.1) / (b.1 - a.1)
+            }
+        };
+        let ends = if a.1 == b.1 {
+            [a.0, b.0]
+        } else {
+            [at(top), at(bottom)]
+        };
+        for x in ends {
+            found = Some(found.map_or((x, x), |(lo, hi)| (lo.min(x), hi.max(x))));
+        }
+    }
+    found
 }
 
 /// A normalised Gaussian kernel, three standard deviations to each side.
