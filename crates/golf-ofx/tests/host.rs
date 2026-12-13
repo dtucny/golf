@@ -134,8 +134,9 @@ unsafe extern "C" fn get_int(h: Handle, n: *const c_char, i: c_int, v: *mut c_in
 unsafe extern "C" fn get_n<T>(_: Handle, _: *const c_char, _: c_int, _: *mut T) -> Status {
     kOfxStatFailed
 }
-unsafe extern "C" fn reset(_: Handle, _: *const c_char) -> Status {
-    kOfxStatFailed
+unsafe extern "C" fn reset(h: Handle, n: *const c_char) -> Status {
+    set(h).0.remove(name(n).to_str().unwrap());
+    kOfxStatOK
 }
 unsafe extern "C" fn dimension(_: Handle, _: *const c_char, _: *mut c_int) -> Status {
     kOfxStatFailed
@@ -163,6 +164,9 @@ static PROPERTIES: PropertySuite = PropertySuite {
 };
 
 struct Param {
+    /// The instance the parameter is of, once there is one, and its name.
+    owner: *mut Effect,
+    name: CString,
     props: Set,
     kind: CString,
     text: CString,
@@ -297,6 +301,8 @@ unsafe extern "C" fn param_define(
     out: *mut Handle,
 ) -> Status {
     let param = Box::new(Param {
+        owner: ptr::null_mut(),
+        name: name(n).to_owned(),
         props: Set::default(),
         kind: name(kind).to_owned(),
         text: CString::default(),
@@ -336,6 +342,8 @@ unsafe extern "C" fn param_get(h: Handle, out: *mut c_void) -> Status {
     let param = &*h.cast::<Param>();
     if param.kind.as_c_str() == kOfxParamTypeString {
         *out.cast::<*const c_char>() = param.text.as_ptr();
+    } else if param.kind.as_c_str() == kOfxParamTypeChoice {
+        *out.cast::<c_int>() = param.number as c_int;
     } else {
         *out.cast::<c_double>() = param.number;
     }
@@ -350,10 +358,35 @@ unsafe extern "C" fn param_unused(_: Handle, _: c_double, _: *mut c_void) -> Sta
 unsafe extern "C" fn param_unused2(_: Handle, _: c_double, _: c_double, _: *mut c_void) -> Status {
     kOfxStatFailed
 }
-/// `paramSetValue(param, ...)` for a string.
+/// `paramSetValue(param, ...)` for a string or a choice. As a real host may, this
+/// one tells the plugin of the change before the call returns.
 unsafe extern "C" fn param_set(h: Handle, value: *const c_char) -> Status {
-    (*h.cast::<Param>()).text = CStr::from_ptr(value).to_owned();
+    let param = &mut *h.cast::<Param>();
+    if param.kind.as_c_str() == kOfxParamTypeChoice {
+        // An int, which arrives where the pointer would.
+        param.number = f64::from(value as usize as u32);
+    } else {
+        param.text = CStr::from_ptr(value).to_owned();
+    }
+    let (owner, changed) = (param.owner, param.name.clone());
+    if !owner.is_null() {
+        tell(&mut *owner, &changed, kOfxChangePluginEdited);
+    }
     kOfxStatOK
+}
+
+/// Tells the plugin that a parameter changed.
+fn tell(effect: &mut Effect, param: &CStr, reason: &CStr) {
+    let mut in_args = Set::default();
+    in_args.put(kOfxPropChangeReason, 0, Value::Text(reason.to_owned()));
+    in_args.put(kOfxPropType, 0, Value::Text(kOfxTypeParameter.to_owned()));
+    in_args.put(kOfxPropName, 0, Value::Text(param.to_owned()));
+    act(
+        kOfxActionInstanceChanged,
+        Some(effect),
+        Some(&mut in_args),
+        None,
+    );
 }
 
 // A function of the host's as it is written here, and as C declares it.
@@ -439,7 +472,7 @@ const SIZE: (c_int, c_int) = (640, 360);
 const UNDER: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 
 /// An instance of the plugin in a context, with pictures of a depth.
-fn instance(context: &CStr, float: bool) -> Effect {
+fn instance(context: &CStr, float: bool) -> Box<Effect> {
     load();
     let mut described = Effect::default();
     assert_eq!(
@@ -454,7 +487,7 @@ fn instance(context: &CStr, float: bool) -> Effect {
     });
     assert!(contexts.contains(&context.to_str().unwrap()));
 
-    let mut effect = Effect::default();
+    let mut effect = Box::new(Effect::default());
     effect.props.put(
         kOfxImageEffectPropContext,
         0,
@@ -473,7 +506,14 @@ fn instance(context: &CStr, float: bool) -> Effect {
         None,
     );
     assert_eq!(status, kOfxStatOK);
-    for param in ["file", "language", "offset", "status"] {
+    for param in [
+        "file",
+        "browse",
+        "languages",
+        "language",
+        "offset",
+        "status",
+    ] {
         assert!(effect.params.contains_key(param), "{param}");
     }
     let filter = context == kOfxImageEffectContextFilter;
@@ -514,16 +554,27 @@ fn instance(context: &CStr, float: bool) -> Effect {
             0,
             Value::Text(depth.to_owned()),
         );
+        // As DaVinci Resolve does, a generator's picture is said to have
+        // no components, though it has four samples a pixel.
+        let components = if context == kOfxImageEffectContextGenerator {
+            kOfxImageComponentNone
+        } else {
+            kOfxImageComponentRGBA
+        };
         clip.image.put(
             kOfxImageEffectPropComponents,
             0,
-            Value::Text(kOfxImageComponentRGBA.to_owned()),
+            Value::Text(components.to_owned()),
         );
     }
     assert_eq!(
         act(kOfxActionCreateInstance, Some(&mut effect), None, None),
         kOfxStatOK
     );
+    let owner = ptr::from_mut(&mut *effect);
+    for param in effect.params.values_mut() {
+        param.owner = owner;
+    }
     effect
 }
 
@@ -534,15 +585,7 @@ fn examples() -> PathBuf {
 /// Sets a string parameter as a person would, and tells the plugin.
 fn choose(effect: &mut Effect, param: &str, value: &str) {
     effect.params.get_mut(param).unwrap().text = CString::new(value).unwrap();
-    let mut in_args = Set::default();
-    in_args.put(kOfxPropType, 0, Value::Text(kOfxTypeParameter.to_owned()));
-    in_args.put(kOfxPropName, 0, Value::Text(CString::new(param).unwrap()));
-    act(
-        kOfxActionInstanceChanged,
-        Some(effect),
-        Some(&mut in_args),
-        None,
-    );
+    tell(effect, &CString::new(param).unwrap(), kOfxChangeUserEdited);
 }
 
 fn render(effect: &mut Effect, time: f64) {
@@ -637,7 +680,27 @@ fn a_filter_draws_the_document_over_the_picture() {
     render(&mut effect, 0.0);
     let again = effect.clips["Output"].floats.clone();
     assert_eq!(&again, out_of(&effect));
+    // The list holds the document's languages; typing a tag shows it in
+    // the list, and choosing from the list writes the tag.
+    let options = |effect: &Effect| -> Vec<String> {
+        let props = &effect.params["languages"].props;
+        (0..)
+            .map_while(|i| props.text(kOfxParamPropChoiceOption, i).map(str::to_string))
+            .collect()
+    };
+    let listed = options(&effect);
+    assert_eq!(listed[..2], ["The document's own", "en"], "{listed:?}");
     choose(&mut effect, "language", "es");
+    let entry = listed.iter().position(|l| l == "es");
+    if let Some(entry) = entry {
+        assert_eq!(effect.params["languages"].number, entry as f64);
+        effect.params.get_mut("languages").unwrap().number = 1.0;
+        tell(&mut effect, c"languages", kOfxChangeUserEdited);
+        assert_eq!(effect.params["language"].text.as_c_str(), c"en");
+        effect.params.get_mut("languages").unwrap().number = entry as f64;
+        tell(&mut effect, c"languages", kOfxChangeUserEdited);
+        assert_eq!(effect.params["language"].text.as_c_str(), c"es");
+    }
     render(&mut effect, 0.0);
     let spanish = reference_or_none("es");
     if let Some(spanish) = spanish {

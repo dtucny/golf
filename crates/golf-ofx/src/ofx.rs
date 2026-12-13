@@ -155,6 +155,8 @@ names! {
     kOfxBitDepthFloat = c"OfxBitDepthFloat";
     kOfxImageEffectPropSupportedComponents = c"OfxImageEffectPropSupportedComponents";
     kOfxImageComponentRGBA = c"OfxImageComponentRGBA";
+    kOfxImageComponentNone = c"OfxImageComponentNone";
+    kOfxImageClipPropComponentsOutput = c"OfxImageClipPropComponents_Output";
     kOfxImageEffectPluginRenderThreadSafety = c"OfxImageEffectPluginRenderThreadSafety";
     kOfxImageEffectRenderInstanceSafe = c"OfxImageEffectRenderInstanceSafe";
     kOfxImageEffectPluginPropHostFrameThreading = c"OfxImageEffectPluginPropHostFrameThreading";
@@ -180,6 +182,12 @@ names! {
 
     kOfxParamTypeString = c"OfxParamTypeString";
     kOfxParamTypeDouble = c"OfxParamTypeDouble";
+    kOfxParamTypePushButton = c"OfxParamTypePushButton";
+    kOfxParamTypeChoice = c"OfxParamTypeChoice";
+    kOfxParamPropChoiceOption = c"OfxParamPropChoiceOption";
+    kOfxPropChangeReason = c"OfxPropChangeReason";
+    kOfxChangeUserEdited = c"OfxChangeUserEdited";
+    kOfxChangePluginEdited = c"OfxChangePluginEdited";
     kOfxParamPropStringMode = c"OfxParamPropStringMode";
     kOfxParamStringIsFilePath = c"OfxParamStringIsFilePath";
     kOfxParamStringIsSingleLine = c"OfxParamStringIsSingleLine";

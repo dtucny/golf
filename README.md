@@ -234,7 +234,7 @@ Its [README](plugins/vlc/README.md) covers building it for Linux and Windows, in
 python3 plugins/ograf/golf2ograf.py overlay.gol -o Overlay/
 ```
 
-[`crates/golf-ofx/`](crates/golf-ofx/) is an OpenFX plugin: an effect that draws a document over the clip it is put on, at the clip's own time, so cutting and trimming do not move the graphics against the picture, and a generator that gives the graphics alone. It has not yet been tried in Resolve.
+[`crates/golf-ofx/`](crates/golf-ofx/) is an OpenFX plugin: an effect that draws a document over the clip it is put on, at the clip's own time, so cutting and trimming do not move the graphics against the picture, and a generator that gives the graphics alone.
 
 [`plugins/resolve/`](plugins/resolve/) goes the other way: a script in Resolve's Scripts menu that writes the timeline's subtitle tracks and GOLF titles as GOLF documents, timed to the edit.
 

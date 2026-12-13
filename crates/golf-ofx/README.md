@@ -2,7 +2,7 @@
 
 An [OpenFX](https://openeffects.org/) plugin that draws a GOLF document, for DaVinci Resolve and other OpenFX hosts.
 
-**Status: first version. It passes its tests in a small host of its own; it has not yet been tried in Resolve or any other real host.**
+**Status: first version. Tried in DaVinci Resolve Studio 21 on Windows, as an effect and as a generator: it draws the document, in a language chosen from the document's own, and as an effect the graphics stay with the picture when the clip is cut or its head trimmed. The file and the language come back when the project is opened again. No other host or system has been tried.**
 
 It comes in two forms, both called GOLF Overlay:
 
@@ -45,7 +45,9 @@ A macOS bundle wants an `Info.plist` beside `MacOS/` for some hosts; the script 
 | Control | What it is |
 | --- | --- |
 | GOLF file | The `.gol`, `.golx` or `.golj` document. Its fonts and images are read from beside it, by the paths it names them with. A file that is saved again is read again |
-| Language | A language the document has a string table for, such as `fr`. Empty for the document's own |
+| Browse... | Chooses the file with the system's file dialog: Resolve shows the file's path as a box to type in. On Linux it needs `zenity` or `kdialog` |
+| Language | The document's languages, to choose from, once a file is chosen |
+| Language tag | The language as its tag, such as `fr`: what the list writes, and what to type where a host does not fill the list. Empty for the document's own |
 | Start at (seconds) | The document's time at the clip's first frame |
 | Status | Whether the document was read, and its languages; or the first thing wrong with it |
 
@@ -57,3 +59,7 @@ The document is drawn to fill the frame, at the frame's size, so an aspect varia
 - HDR documents are drawn as far as eight bits go.
 - Live updates and links are not carried.
 - Fields are not drawn separately on an interlaced timeline.
+
+## When something is wrong
+
+The plugin keeps notes on what the host asks of it, and on the pictures the host gives it, when it is told where: set `GOLF_OFX_LOG` to a file's path before the host starts, or make an empty `golf-ofx.log` in the system's temporary folder (`%TEMP%` on Windows). No more than 600 lines are kept for each run of the host. Take the file away to stop.

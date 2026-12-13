@@ -21,17 +21,20 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use golf_wasm::{Player, Prepare};
 
+mod dialog;
 pub mod ofx;
 use ofx::*;
 
 /// The parameters, by the names a project file keeps them under.
 const FILE: &CStr = c"file";
+const BROWSE: &CStr = c"browse";
 const LANGUAGE: &CStr = c"language";
+const LANGUAGES: &CStr = c"languages";
 const OFFSET: &CStr = c"offset";
 const STATUS: &CStr = c"status";
 
@@ -80,6 +83,10 @@ impl Props {
 
     fn set_double(self, name: &CStr, index: c_int, value: c_double) {
         unsafe { (self.suite.set_double)(self.handle, name.as_ptr(), index, value) };
+    }
+
+    fn reset(self, name: &CStr) {
+        unsafe { (self.suite.reset)(self.handle, name.as_ptr()) };
     }
 
     fn set_pointer(self, name: &CStr, value: *mut c_void) {
@@ -186,14 +193,24 @@ impl Instance {
         }
         let base = PathBuf::from(&self.file);
         let base = base.parent().map(PathBuf::from).unwrap_or_default();
+        // A resource is asked for once: one that is still missing after
+        // it was handed over would otherwise be asked for for ever.
+        let mut handed: Vec<String> = Vec::new();
         loop {
             match self.player.prepare(width, height, Some(lang)) {
                 Ok(()) => {
                     self.prepared = Some((width, height, lang.to_string()));
                     return true;
                 }
+                Err(Prepare::Missing(path)) if handed.contains(&path) => {
+                    self.error = Some(format!("{path}: could not be used"));
+                    return false;
+                }
                 Err(Prepare::Missing(path)) => match std::fs::read(base.join(&path)) {
-                    Ok(bytes) => self.player.add_resource(&path, bytes),
+                    Ok(bytes) => {
+                        self.player.add_resource(&path, bytes);
+                        handed.push(path);
+                    }
                     Err(e) => {
                         self.error = Some(format!("{path}: {e}"));
                         return false;
@@ -273,7 +290,48 @@ unsafe extern "C" fn main_entry(
     .unwrap_or(kOfxStatFailed)
 }
 
+/// Where notes on what the host asks are kept, when they are kept: the
+/// file `GOLF_OFX_LOG` names, or `golf-ofx.log` in the temporary folder
+/// when somebody has put one there.
+fn log() -> Option<&'static Mutex<(std::fs::File, u32)>> {
+    static LOG: OnceLock<Option<Mutex<(std::fs::File, u32)>>> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let path = match std::env::var_os("GOLF_OFX_LOG") {
+            Some(path) => PathBuf::from(path),
+            None => {
+                let path = std::env::temp_dir().join("golf-ofx.log");
+                path.exists().then_some(path)?
+            }
+        };
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()?;
+        Some(Mutex::new((file, 0)))
+    })
+    .as_ref()
+}
+
+/// Keeps a note, when notes are kept. No more than a few hundred are, so
+/// that a long render does not fill a disk.
+fn note(text: impl FnOnce() -> String) {
+    use std::io::Write;
+    let Some(log) = log() else { return };
+    let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+    if log.1 < 600 {
+        log.1 += 1;
+        let _ = writeln!(log.0, "{}", text());
+    }
+}
+
 fn act(action: &CStr, effect: Handle, in_args: Handle, out_args: Handle) -> Status {
+    let status = act_on(action, effect, in_args, out_args);
+    note(|| format!("{} -> {status}", action.to_string_lossy()));
+    status
+}
+
+fn act_on(action: &CStr, effect: Handle, in_args: Handle, out_args: Handle) -> Status {
     if action == kOfxActionLoad {
         return load();
     }
@@ -310,6 +368,13 @@ fn act(action: &CStr, effect: Handle, in_args: Handle, out_args: Handle) -> Stat
             prepared: None,
         }));
         own.set_pointer(kOfxPropInstanceData, Box::into_raw(instance).cast());
+        // A project that is opened again has the file already: the list
+        // of its languages is made anew, and what is chosen is left.
+        let file = text(suites, effect, FILE, None);
+        if !file.is_empty() {
+            with(own, |instance| instance.open(&file));
+            list_languages(suites, effect, own);
+        }
         kOfxStatOK
     } else if action == kOfxActionDestroyInstance {
         if let Some(data) = own.pointer(kOfxPropInstanceData).filter(|p| !p.is_null()) {
@@ -320,13 +385,9 @@ fn act(action: &CStr, effect: Handle, in_args: Handle, out_args: Handle) -> Stat
         }
         kOfxStatOK
     } else if action == kOfxActionInstanceChanged {
-        with(own, |instance| {
-            changed(suites, effect, instance, props(in_args))
-        })
+        changed(suites, effect, own, props(in_args))
     } else if action == kOfxImageEffectActionRender {
-        with(own, |instance| {
-            render(suites, effect, own, instance, props(in_args))
-        })
+        render(suites, effect, own, props(in_args))
     } else if action == kOfxImageEffectActionGetRegionOfDefinition {
         region(own, props(out_args))
     } else if action == kOfxImageEffectActionGetClipPreferences {
@@ -340,6 +401,7 @@ fn act(action: &CStr, effect: Handle, in_args: Handle, out_args: Handle) -> Stat
                 0,
                 kOfxImagePreMultiplied,
             );
+            props(out_args).set_str(kOfxImageClipPropComponentsOutput, 0, kOfxImageComponentRGBA);
         }
         kOfxStatOK
     } else {
@@ -347,16 +409,18 @@ fn act(action: &CStr, effect: Handle, in_args: Handle, out_args: Handle) -> Stat
     }
 }
 
-/// Runs something on an effect's instance.
-fn with(own: Props, run: impl FnOnce(&mut Instance) -> Status) -> Status {
-    let Some(data) = own.pointer(kOfxPropInstanceData).filter(|p| !p.is_null()) else {
-        return kOfxStatFailed;
-    };
+/// Runs something on an effect's instance, which is locked meanwhile.
+///
+/// Nothing run here may call the host. A host may answer a call by
+/// calling the plugin again before it returns, when a parameter is set
+/// for one, and that call would wait for the lock this one holds.
+fn with<T>(own: Props, run: impl FnOnce(&mut Instance) -> T) -> Option<T> {
+    let data = own.pointer(kOfxPropInstanceData).filter(|p| !p.is_null())?;
     // SAFETY: the pointer is the one made when the instance was, and the
     // host does not destroy an instance while it is acting on it.
     let instance = unsafe { &*data.cast::<Mutex<Instance>>() };
     let mut instance = instance.lock().unwrap_or_else(|e| e.into_inner());
-    run(&mut instance)
+    Some(run(&mut instance))
 }
 
 fn load() -> Status {
@@ -470,10 +534,27 @@ fn describe_in_context(suites: Suites, effect: Handle, in_args: Props) -> Status
         c"The .gol or .golj document to draw. Its fonts and images are read from beside it.",
     );
     file.set_str(kOfxParamPropStringMode, 0, kOfxParamStringIsFilePath);
+    // A host may show a file's path as no more than a box to type in.
+    define(
+        kOfxParamTypePushButton,
+        BROWSE,
+        c"Browse...",
+        c"Choose the document with the system's file dialog.",
+    );
+    // The list is filled when a file is chosen. A host that does not
+    // show a list that changes still has the tag to type.
+    let languages = define(
+        kOfxParamTypeChoice,
+        LANGUAGES,
+        c"Language",
+        c"The document's languages. Choosing one writes its tag below.",
+    );
+    languages.set_str(kOfxParamPropChoiceOption, 0, OWN);
+    languages.set_int(kOfxParamPropDefault, 0, 0);
     let language = define(
         kOfxParamTypeString,
         LANGUAGE,
-        c"Language",
+        c"Language tag",
         c"A language the document has a string table for, such as fr. Empty for the document's own.",
     );
     language.set_str(kOfxParamPropStringMode, 0, kOfxParamStringIsSingleLine);
@@ -534,21 +615,113 @@ fn text(suites: Suites, effect: Handle, name: &CStr, time: Option<f64>) -> Strin
 
 /// A parameter was changed: when it is the file or the language, say how
 /// the file reads.
-fn changed(suites: Suites, effect: Handle, instance: &mut Instance, in_args: Props) -> Status {
+fn changed(suites: Suites, effect: Handle, own: Props, in_args: Props) -> Status {
     if in_args.string(kOfxPropType).as_deref() != kOfxTypeParameter.to_str().ok() {
         return kOfxStatReplyDefault;
     }
     let name = in_args.string(kOfxPropName).unwrap_or_default();
-    if name != FILE.to_str().unwrap_or_default() && name != LANGUAGE.to_str().unwrap_or_default() {
+    if name == BROWSE.to_str().unwrap_or_default() {
+        let chosen = dialog::choose(&text(suites, effect, FILE, None))
+            .and_then(|path| CString::new(path).ok());
+        if let (Some(chosen), Some(file)) = (chosen, parameter(suites, effect, FILE)) {
+            // SAFETY: a string parameter takes a NUL-terminated string.
+            // The host then says the file has changed, which is when it
+            // is read.
+            unsafe { (suites.parameters.set_value)(file, chosen.as_ptr()) };
+        }
+        return kOfxStatOK;
+    }
+    if name == LANGUAGES.to_str().unwrap_or_default() {
+        // Only a person's choice: the plugin sets the list itself to keep
+        // it in step with the tag, and is told of that too.
+        if in_args.string(kOfxPropChangeReason).as_deref() != kOfxChangeUserEdited.to_str().ok() {
+            return kOfxStatReplyDefault;
+        }
+        let languages = with(own, |instance| instance.player.languages()).unwrap_or_default();
+        let chosen = chosen(suites, effect).unwrap_or(0) as usize;
+        let tag = chosen.checked_sub(1).and_then(|i| languages.get(i));
+        let tag = CString::new(tag.cloned().unwrap_or_default()).unwrap_or_default();
+        if let Some(language) = parameter(suites, effect, LANGUAGE) {
+            // SAFETY: a string parameter takes a NUL-terminated string.
+            unsafe { (suites.parameters.set_value)(language, tag.as_ptr()) };
+        }
+        return kOfxStatOK;
+    }
+    if name == LANGUAGE.to_str().unwrap_or_default() {
+        show_language(suites, effect, own);
+        return kOfxStatOK;
+    }
+    if name != FILE.to_str().unwrap_or_default() {
         return kOfxStatReplyDefault;
     }
-    instance.open(&text(suites, effect, FILE, None));
-    let says = CString::new(instance.status().replace('\0', " ")).unwrap_or_default();
+    let file = text(suites, effect, FILE, None);
+    let Some(says) = with(own, |instance| {
+        instance.open(&file);
+        instance.status()
+    }) else {
+        return kOfxStatFailed;
+    };
+    let says = CString::new(says.replace('\0', " ")).unwrap_or_default();
     if let Some(status) = parameter(suites, effect, STATUS) {
         // SAFETY: a string parameter takes a NUL-terminated string.
         unsafe { (suites.parameters.set_value)(status, says.as_ptr()) };
     }
+    list_languages(suites, effect, own);
+    show_language(suites, effect, own);
     kOfxStatOK
+}
+
+/// The first entry of the list of languages.
+const OWN: &CStr = c"The document's own";
+
+/// Which entry of the list of languages is chosen.
+fn chosen(suites: Suites, effect: Handle) -> Option<c_int> {
+    let list = parameter(suites, effect, LANGUAGES)?;
+    let mut value: c_int = 0;
+    // SAFETY: a choice parameter writes one int.
+    let status = unsafe { (suites.parameters.get_value)(list, &mut value as *mut c_int) };
+    (status == kOfxStatOK).then_some(value)
+}
+
+/// Fills the list of languages from the open document.
+fn list_languages(suites: Suites, effect: Handle, own: Props) {
+    let languages = with(own, |instance| instance.player.languages()).unwrap_or_default();
+    let Some(list) = parameter(suites, effect, LANGUAGES) else {
+        return;
+    };
+    let mut props = ptr::null_mut();
+    // SAFETY: the parameter is one of the effect's.
+    if unsafe { (suites.parameters.get_property_set)(list, &mut props) } != kOfxStatOK {
+        return;
+    }
+    let props = Props {
+        suite: suites.properties,
+        handle: props,
+    };
+    props.reset(kOfxParamPropChoiceOption);
+    props.set_str(kOfxParamPropChoiceOption, 0, OWN);
+    for (index, language) in languages.iter().enumerate() {
+        if let Ok(language) = CString::new(language.as_str()) {
+            props.set_str(kOfxParamPropChoiceOption, index as c_int + 1, &language);
+        }
+    }
+}
+
+/// Makes the list of languages show the language whose tag is written.
+fn show_language(suites: Suites, effect: Handle, own: Props) {
+    let languages = with(own, |instance| instance.player.languages()).unwrap_or_default();
+    let tag = text(suites, effect, LANGUAGE, None);
+    let entry = languages
+        .iter()
+        .position(|language| *language == tag.trim())
+        .map_or(0, |i| i as c_int + 1);
+    if chosen(suites, effect) == Some(entry) {
+        return;
+    }
+    if let Some(list) = parameter(suites, effect, LANGUAGES) {
+        // SAFETY: a choice parameter takes one int.
+        unsafe { (suites.parameters.set_value)(list, entry) };
+    }
 }
 
 /// A generator's picture is the project's frame.
@@ -647,12 +820,24 @@ impl Image {
         let status =
             unsafe { (suites.effects.clip_get_image)(clip, time, ptr::null(), &mut handle) };
         if status != kOfxStatOK || handle.is_null() {
+            note(|| format!("  no picture at {time}: status {status}"));
             return None;
         }
         let props = Props {
             suite: suites.properties,
             handle,
         };
+        note(|| {
+            format!(
+                "  picture: data {:?} bounds {:?} row bytes {:?} depth {:?} components {:?} premultiplication {:?}",
+                props.pointer(kOfxImagePropData).map(|p| !p.is_null()),
+                props.rect(kOfxImagePropBounds),
+                props.int(kOfxImagePropRowBytes, 0),
+                props.string(kOfxImageEffectPropPixelDepth),
+                props.string(kOfxImageEffectPropComponents),
+                props.string(kOfxImageEffectPropPreMultiplication),
+            )
+        });
         // From here the picture is handed back whatever happens.
         let mut image = Image {
             handle,
@@ -674,8 +859,19 @@ impl Image {
         .into_iter()
         .find(|(name, _)| name.to_str().ok() == Some(depth.as_str()))?
         .1;
-        let rgba = props.string(kOfxImageEffectPropComponents).as_deref()
-            == kOfxImageComponentRGBA.to_str().ok();
+        // DaVinci Resolve says a generator's picture has no components at
+        // all, though it has four samples a pixel: its rows are believed
+        // then, when they are long enough to hold four.
+        let components = props.string(kOfxImageEffectPropComponents);
+        let width = i64::from(image.bounds.x2) - i64::from(image.bounds.x1);
+        let rgba = match components.as_deref() {
+            Some(named) if kOfxImageComponentRGBA.to_str().ok() == Some(named) => true,
+            Some(named) if kOfxImageComponentNone.to_str().ok() != Some(named) => false,
+            _ => (image.row_bytes as i64).abs() >= width * 4 * image.depth.bytes() as i64,
+        };
+        if !rgba {
+            note(|| format!("  not four samples a pixel: {components:?}"));
+        }
         (rgba && !image.data.is_null()).then_some(image)
     }
 
@@ -690,13 +886,7 @@ impl Image {
     }
 }
 
-fn render(
-    suites: Suites,
-    effect: Handle,
-    own: Props,
-    instance: &mut Instance,
-    in_args: Props,
-) -> Status {
+fn render(suites: Suites, effect: Handle, own: Props, in_args: Props) -> Status {
     let (Some(time), Some(window)) = (
         in_args.double(kOfxPropTime, 0),
         in_args.rect(kOfxImageEffectPropRenderWindow),
@@ -719,14 +909,23 @@ fn render(
         };
         (status == kOfxStatOK && !found.is_null()).then_some(found)
     };
+    note(|| {
+        format!(
+            "render: context {:?} time {time} window {window:?} scale {scale:?}",
+            own.string(kOfxImageEffectPropContext)
+        )
+    });
     let Some(output) = clip(kOfxImageEffectOutputClipName) else {
+        note(|| "  no output clip".to_string());
         return kOfxStatFailed;
     };
     let Some(out) = Image::fetch(suites, output, time) else {
         return kOfxStatFailed;
     };
-    let source = instance
-        .filter
+    let Some(filter) = with(own, |instance| instance.filter) else {
+        return kOfxStatFailed;
+    };
+    let source = filter
         .then(|| clip(kOfxImageEffectSimpleSourceClipName))
         .flatten()
         .and_then(|source| Image::fetch(suites, source, time))
@@ -747,6 +946,12 @@ fn render(
         frame = out.bounds;
     }
     let (width, height) = ((frame.x2 - frame.x1) as u32, (frame.y2 - frame.y1) as u32);
+    note(|| {
+        format!(
+            "  region {whole:?} (status {known}) frame {frame:?} source {}",
+            source.is_some()
+        )
+    });
 
     let file = text(suites, effect, FILE, Some(time));
     let language = text(suites, effect, LANGUAGE, Some(time));
@@ -759,25 +964,34 @@ fn render(
     let fps = own.double(kOfxImageEffectPropFrameRate, 0).unwrap_or(24.0);
     let (num, den) = document_time(time, fps, offset);
 
-    instance.open(&file);
-    let drawn = num >= 0
-        && width > 0
-        && height > 0
-        && instance.prepare(width, height, language.trim())
-        && instance.player.render(num, den).is_ok()
-        && instance.player.pixels().len() == width as usize * height as usize * 4;
-    let overlay = Overlay {
-        pixels: if drawn { instance.player.pixels() } else { &[] },
-        // Where on the frame there is anything, from the frame's top left.
-        dirty: if drawn {
-            instance.player.dirty()
-        } else {
-            [0; 4]
-        },
-        frame,
-    };
-    composite(&out, source.as_ref(), &overlay, window);
-    kOfxStatOK
+    // Everything the host is asked for is in hand: the rest is the
+    // instance's own work.
+    let done = with(own, |instance| {
+        instance.open(&file);
+        let drawn = num >= 0
+            && width > 0
+            && height > 0
+            && instance.prepare(width, height, language.trim())
+            && instance.player.render(num, den).is_ok()
+            && instance.player.pixels().len() == width as usize * height as usize * 4;
+        let overlay = Overlay {
+            pixels: if drawn { instance.player.pixels() } else { &[] },
+            // Where on the frame there is anything, from the frame's top
+            // left.
+            dirty: if drawn {
+                instance.player.dirty()
+            } else {
+                [0; 4]
+            },
+            frame,
+        };
+        composite(&out, source.as_ref(), &overlay, window);
+    });
+    if done.is_some() {
+        kOfxStatOK
+    } else {
+        kOfxStatFailed
+    }
 }
 
 /// The document's frame: straight-alpha bytes, top row first.
