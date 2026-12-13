@@ -219,6 +219,9 @@ try {
   const same = (d) => d.worst <= 1 && d.filled > 0;
   const empty = (d) => d.worst === 0 && d.filled === 0;
 
+  // A page with no window has not got the focus, and an element focused
+  // in such a page hears nothing of it: have the browser act as if it had.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Page.navigate", { url: `${site}/page.html` });
   for (let tries = 0; tries < 150 && !(await run("window.ready === true").catch(() => false)); tries++) {
     await new Promise((wait) => setTimeout(wait, 200));
@@ -336,7 +339,20 @@ try {
   chrome.kill();
   server.close();
   await new Promise((gone) => (chrome.exitCode === null ? chrome.on("exit", gone) : gone()));
-  rmSync(profile, { recursive: true, force: true });
+  // The browser's other processes can outlive it by a moment, still writing.
+  // What is left of it is not worth failing over.
+  for (let tries = 0; ; tries++) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (tries === 50) {
+        console.error(`could not remove ${profile}: ${error.message}`);
+        break;
+      }
+      await new Promise((wait) => setTimeout(wait, 100));
+    }
+  }
 }
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
