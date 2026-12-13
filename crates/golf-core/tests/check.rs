@@ -694,3 +694,50 @@ fn links_are_checked() {
     let animated = r##"<layer><text link="#t=1s">Hi<animate attr="link" to="#t=2s" dur="1s"/></text></layer>"##;
     only(&findings(CORE, "", animated), "link", "cannot be animated");
 }
+
+#[test]
+fn hover_styles_are_checked() {
+    let head = r##"<style id="hot" fill="#FF0000"/><style id="button" hoverStyle="hot"/>"##;
+    for fine in [
+        r##"<layer><text link="#t=1s" hoverStyle="hot">Hi</text></layer>"##,
+        r##"<layer><group link="#t=1s"><text hoverStyle="hot">Hi</text></group></layer>"##,
+        r##"<layer link="#t=1s"><group><text hoverStyle="hot">Hi</text></group></layer>"##,
+        r##"<layer><text link="#t=1s" style="button">Hi</text></layer>"##,
+    ] {
+        assert_eq!(findings(CORE, head, fine), [], "{fine}");
+    }
+    only(
+        &findings(
+            CORE,
+            head,
+            r##"<layer><text link="#t=1s" hoverStyle="warm">Hi</text></layer>"##,
+        ),
+        "ref",
+        "`hoverStyle` is `warm`, but no <style> has that id",
+    );
+    only(
+        &findings(
+            CORE,
+            r##"<style id="button" hoverStyle="warm"/>"##,
+            r##"<layer><text link="#t=1s" style="button">Hi</text></layer>"##,
+        ),
+        "ref",
+        "`hoverStyle` is `warm`",
+    );
+    // Without a link there is nothing to point at.
+    only(
+        &findings(
+            CORE,
+            head,
+            r##"<layer><group link="#t=1s"><text>Hi</text></group><text hoverStyle="hot">There</text></layer>"##,
+        ),
+        "link",
+        "`hoverStyle` has no effect",
+    );
+    let animated = r##"<layer><text link="#t=1s" hoverStyle="hot">Hi<animate attr="hoverStyle" to="button" dur="1s"/></text></layer>"##;
+    only(
+        &findings(CORE, head, animated),
+        "link",
+        "cannot be animated",
+    );
+}

@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -69,6 +69,8 @@ pub struct LinkArea {
     /// The corners of the area in output pixels, in order round its edge. It
     /// is a rectangle unless the item is rotated or skewed.
     pub corners: [(f32, f32); 4],
+    /// Which element of the scene's document the link is on.
+    item: usize,
 }
 
 impl LinkArea {
@@ -106,6 +108,9 @@ pub struct Scene {
     /// Surfaces of the scene's size that are free to draw on, kept to be
     /// used again: making one means clearing every pixel of it.
     scratch: RefCell<Vec<Surface>>,
+    /// The elements drawn with their `hoverStyle`: the link the viewer is
+    /// pointing at and what is inside it, by address.
+    hot: RefCell<HashSet<usize>>,
 }
 
 #[derive(Default)]
@@ -267,6 +272,7 @@ impl Scene {
             variant,
             cache: RefCell::default(),
             scratch: RefCell::default(),
+            hot: RefCell::default(),
         })
     }
 
@@ -351,14 +357,68 @@ impl Scene {
     /// timestamp, in paint order: the last one that holds a point is the one
     /// on top there. An item is followed only while it is on screen and its
     /// opacity, and that of everything it is inside, is above zero.
+    ///
+    /// The areas are those of the items as they are drawn with nothing
+    /// pointed at, so a `hoverStyle` that moves or resizes an item does not
+    /// move the area out from under the pointer.
     pub fn links(&self, pts: Rational) -> Result<Vec<LinkArea>, RenderError> {
         let timeline = Timeline::build(&self.doc).map_err(RenderError::Timing)?;
         let frame = Frame::new(&timeline, pts);
+        let hot = self.hot.take();
         let mut found = Vec::new();
         for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
             self.collect_links(&frame, entry.element, self.canvas, &mut found);
         }
+        self.hot.replace(hot);
         Ok(found)
+    }
+
+    /// Says which link the viewer is pointing at or has the focus on, or
+    /// that there is none. Until it is called again, that link's item and
+    /// everything inside it that is not a link of its own are drawn with
+    /// their `hoverStyle`. It is part of what a frame is: [`Scene::frame_key`]
+    /// changes with it.
+    pub fn hover(&self, area: Option<&LinkArea>) {
+        let mut hot = HashSet::new();
+        if let Some(area) = area {
+            fn find(e: &Element, item: usize) -> Option<&Element> {
+                if std::ptr::from_ref(e) as usize == item {
+                    return Some(e);
+                }
+                e.children.iter().find_map(|child| find(child, item))
+            }
+            fn mark(e: &Element, hot: &mut HashSet<usize>) {
+                hot.insert(std::ptr::from_ref(e) as usize);
+                for child in e.children.iter().filter(|c| c.attr("link").is_none()) {
+                    mark(child, hot);
+                }
+            }
+            if let Some(e) = self.doc.layers.iter().find_map(|l| find(l, area.item)) {
+                mark(e, &mut hot);
+            }
+        }
+        self.hot.replace(hot);
+    }
+
+    /// The style an element names with `style`.
+    fn style(&self, e: &Element) -> Option<&Element> {
+        let id = e.attr("style")?;
+        self.doc.styles.iter().find(|s| s.id() == Some(id))
+    }
+
+    /// The style an element is drawn with while it is pointed at: the one
+    /// its `hoverStyle` names, or its style's `hoverStyle` does.
+    fn hover_style(&self, e: &Element) -> Option<&Element> {
+        let id = e
+            .attr("hoverStyle")
+            .or_else(|| self.style(e)?.attr("hoverStyle"))?;
+        self.doc.styles.iter().find(|s| s.id() == Some(id))
+    }
+
+    fn is_hot(&self, e: &Element) -> bool {
+        self.hot
+            .borrow()
+            .contains(&(std::ptr::from_ref(e) as usize))
     }
 
     /// The link on top at a point of the output, in pixels, if there is one.
@@ -404,6 +464,7 @@ impl Scene {
                         corner(b.right(), b.bottom()),
                         corner(b.left(), b.bottom()),
                     ],
+                    item: std::ptr::from_ref(e) as usize,
                 });
             }
         }
@@ -419,11 +480,9 @@ impl Scene {
     /// own first: its blending has to see what is under it.
     fn mixes(&self, e: &Element) -> bool {
         let named = |holder: &Element| holder.attr("blend").is_some_and(|b| b.trim() != "normal");
-        let style = e
-            .attr("style")
-            .and_then(|id| self.doc.styles.iter().find(|s| s.id() == Some(id)));
         named(e)
-            || style.is_some_and(named)
+            || self.style(e).is_some_and(named)
+            || self.hover_style(e).is_some_and(named)
             || e.animations.iter().any(|a| a.attr("attr") == Some("blend"))
             || (e.kind == ElementKind::Use && self.definition(e).is_some_and(|d| self.mixes(d)))
             || e.children.iter().any(|child| self.mixes(child))
@@ -433,11 +492,9 @@ impl Scene {
     /// the picture under it. What such an element draws depends on the
     /// video, so it is drawn afresh every frame and never kept.
     fn frosts(&self, e: &Element) -> bool {
-        let style = e
-            .attr("style")
-            .and_then(|id| self.doc.styles.iter().find(|s| s.id() == Some(id)));
         names_backdrop(e)
-            || style.is_some_and(names_backdrop)
+            || self.style(e).is_some_and(names_backdrop)
+            || self.hover_style(e).is_some_and(names_backdrop)
             || (e.kind == ElementKind::Use && self.definition(e).is_some_and(|d| self.frosts(d)))
             || e.children.iter().any(|child| self.frosts(child))
     }
@@ -482,6 +539,10 @@ impl Scene {
                 self.value(frame, e, animation.attr).hash(hasher);
             }
         }
+        // Being pointed at changes an element only if it has a style for it.
+        if self.hover_style(e).is_some() {
+            self.is_hot(e).hash(hasher);
+        }
         for child in &e.children {
             self.hash_changes(frame, child, false, hasher);
         }
@@ -512,17 +573,17 @@ impl Scene {
 
     /// An attribute's value this frame: the element's own, else its style's,
     /// then overridden by whichever animation of it started most recently.
+    /// While the element is pointed at, what its `hoverStyle` sets comes
+    /// before all of those.
     fn value(&self, frame: &Frame, e: &Element, name: &str) -> Option<String> {
+        if name != "id" && self.is_hot(e) {
+            if let Some(value) = self.hover_style(e).and_then(|s| s.attr(name)) {
+                return Some(value.to_string());
+            }
+        }
         let mut value = e
             .attr(name)
-            .or_else(|| {
-                let style = e.attr("style")?;
-                self.doc
-                    .styles
-                    .iter()
-                    .find(|s| s.id() == Some(style))?
-                    .attr(name)
-            })
+            .or_else(|| self.style(e)?.attr(name))
             .map(str::to_string);
         if let Some(entry) = frame.entries.get(&std::ptr::from_ref(e)) {
             for animation in entry.animations.iter().filter(|a| a.attr == name) {
