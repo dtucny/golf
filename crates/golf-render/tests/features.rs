@@ -991,3 +991,37 @@ fn a_live_update_changes_the_picture_from_its_time_on() {
         .is_err());
     assert_eq!(live.updates(), 2);
 }
+
+/// Drawing frame after frame on the same surface, as a player does, keeps
+/// work from one frame for the next. None of it may change the picture.
+#[test]
+fn a_filtered_item_is_the_same_picture_however_often_it_is_drawn() {
+    let source = document(
+        r#"frameRate="10""#,
+        "",
+        r##"<svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration"
+             opacity="0.8" filter="outline(2, #FF0000) shadow(3, 4, 6, #000000CC)">
+          <rect x="40" y="40" width="20" height="20" fill="#FFFFFF"/>
+          <animate attr="transform" from="translate(0, 0)" to="translate(10, 0)" begin="1s" dur="1s"/>
+        </svg>
+        <svg x="0" y="0" width="100" height="100" viewBox="0 0 100 100" role="decoration"
+             filter="shadow(0, 2, 0, #0000FF)">
+          <rect x="5" y="5" width="10" height="10" fill="#00FF00"/>
+        </svg>"##,
+    );
+    let kept = scene(&source);
+    let mut target = Surface::new(100, 100);
+    // Still, then moving, then still again.
+    for tenth in [0, 1, 2, 3, 12, 13, 15, 22, 23, 24, 25] {
+        let time = Rational::new(tenth, 10).unwrap();
+        target.clear();
+        kept.render_onto(time, &mut target).unwrap();
+        let fresh = render_at(&source, time);
+        assert_eq!(target.dirty(), fresh.dirty(), "at {tenth} tenths");
+        for y in 0..100 {
+            for x in 0..100 {
+                assert_eq!(target.pixel(x, y), fresh.pixel(x, y), "at {tenth} tenths");
+            }
+        }
+    }
+}
