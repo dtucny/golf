@@ -82,6 +82,14 @@ The renderer draws every visual feature of the three profiles in the draft: text
 
 The renderer also reports the links on a frame (`Scene::links` and `Scene::link_at`), for a player to follow; none of the players in this repository does yet.
 
+The draft's one open question is the blur cap: how large a shadow blur every player, a television included, must draw. Settling it needs timings from such devices, and two tools take them. On a device that runs a native build:
+
+```sh
+cargo run --release -p golf-render --example blur_cap            # or -- 1920x1080
+```
+
+In a device's browser, serve [`blur-cap.html`](crates/golf-wasm/web/blur-cap.html) with `golf_wasm.wasm` and `fonts/Inter-Bold.woff2` beside it and open it there. Each prints a table of the time a frame takes at each blur, to paste into a report.
+
 It is not a conformance reference yet:
 
 - Anti-aliasing comes from tiny-skia's supersampled coverage, not the analytic coverage the draft asks for.

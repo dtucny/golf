@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOLF: what a shadow's blur costs on this device</title>
+<!--
+  Measures what a shadow's blur costs on the device that opens this page, to
+  settle the blur cap of the `core` profile: the largest blur every player
+  must draw. It is meant for the browser of a television or a set-top box.
+
+  Serve this file with golf_wasm.wasm and fonts/Inter-Bold.woff2 (from
+  examples/fonts) beside it, open it on the device, and report the table.
+  It draws the documents of crates/golf-render/examples/blur_cap.rs; keep
+  the two in step. A browser's WebAssembly is slower than a player built
+  for the device, so these figures are an upper bound on the cost.
+
+  Written for old browsers on purpose: no modules, no classes. The renderer
+  itself needs WebAssembly with 128-bit SIMD, and the page says so where
+  that is missing.
+-->
+<style>
+  body { font: 20px/1.4 sans-serif; margin: 2em; background: #111; color: #eee; }
+  table { border-collapse: collapse; margin: 1em 0; }
+  td, th { border: 1px solid #555; padding: 0.3em 0.8em; text-align: right; }
+  th { background: #222; }
+  textarea { width: 100%; height: 14em; background: #000; color: #9e9; font: 14px monospace; }
+</style>
+<h1>What a shadow's blur costs here</h1>
+<p id="status">Loading…</p>
+<table id="table"><tr><th>Output</th><th>Blur (canvas height /)</th><th>Mean ms</th><th>Worst ms</th><th>Mean over no blur</th></tr></table>
+<p>The same table as text, to copy into a report:</p>
+<textarea id="report" readonly></textarea>
+<script>
+(function () {
+  var DIVISORS = [0, 180, 90, 60, 45, 30];
+  var SIZES = [[1280, 720], [1920, 1080], [3840, 2160]];
+  var WARM_UP = 30, FRAMES = 120, TICKS = 30;
+  var status = document.getElementById("status");
+  var table = document.getElementById("table");
+  var report = document.getElementById("report");
+  var x, memory, player;
+
+  function say(text) { status.textContent = text; }
+  function fail(text) { say("Could not run: " + text); }
+
+  function source(blur) {
+    return '<golf xmlns="urn:x-golf:0.1" version="0.1" profile="vector" frameRate="30">' +
+      '<head><canvas width="1920" height="1080"/>' +
+      '<font id="f" family="Inter" weight="700" src="fonts/Inter-Bold.woff2"/>' +
+      '<style id="t" font="f" size="72" fill="#FFFFFF" filter="shadow(0, 4, ' + blur + ', #000000CC)"/>' +
+      '</head><body><layer begin="0s">' +
+      '<text style="t" x="200" y="500">A moving line of text with a shadow' +
+      '<animate attr="transform" from="translate(0, 0)" to="translate(300, 200)" dur="5s"/>' +
+      '</text></layer></body></golf>';
+  }
+
+  // Calls `use(ptr, len)` with `bytes` copied into the module's memory.
+  function withBytes(bytes, use) {
+    var ptr = x.golf_alloc(bytes.length);
+    new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
+    try { return use(ptr, bytes.length); } finally { x.golf_free(ptr, bytes.length); }
+  }
+  function utf8(text) {
+    var out = [];
+    for (var i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 0x7f); // the documents are ASCII
+    return new Uint8Array(out);
+  }
+  function said() {
+    var bytes = new Uint8Array(memory.buffer, x.golf_text(player), x.golf_text_len(player));
+    var text = "";
+    for (var i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
+    return text;
+  }
+
+  // Mean and worst milliseconds a frame for one blur at one size.
+  function time(blur, width, height, font) {
+    if (!withBytes(utf8(source(blur)), function (p, n) { return x.golf_open(player, p, n); })) throw new Error(said());
+    withBytes(utf8("fonts/Inter-Bold.woff2"), function (p, n) {
+      return withBytes(font, function (d, m) { return x.golf_add_resource(player, p, n, d, m); });
+    });
+    if (x.golf_prepare(player, width, height, 0, 0) !== 1) throw new Error(said());
+    var total = 0, worst = 0;
+    for (var n = 0; n < WARM_UP + FRAMES; n++) {
+      var start = performance.now();
+      if (!x.golf_render(player, n, TICKS)) throw new Error(said());
+      var ms = performance.now() - start;
+      if (n >= WARM_UP) { total += ms; if (ms > worst) worst = ms; }
+    }
+    return [total / FRAMES, worst];
+  }
+
+  function run(font) {
+    var rows = [];
+    SIZES.forEach(function (size) { DIVISORS.forEach(function (d) { rows.push([size, d]); }); });
+    var plain = 0;
+    report.value = navigator.userAgent + "\n" +
+      "WebAssembly in a browser, one thread, " + FRAMES + " frames a row\n\n" +
+      "| Output | Blur (canvas height /) | Mean ms | Worst ms | Mean over no blur |\n| --- | --- | --- | --- | --- |\n";
+    function next(i) {
+      if (i === rows.length) { say("Done. Clocks in browsers are coarse: treat a figure under 2 ms as rough."); return; }
+      var size = rows[i][0], d = rows[i][1];
+      say("Measuring " + size[0] + "×" + size[1] + ", row " + (i + 1) + " of " + rows.length + "…");
+      // Let the page show the row before the next one ties up the thread.
+      setTimeout(function () {
+        var result;
+        try { result = time(d === 0 ? 0 : 1080 / d, size[0], size[1], font); } catch (e) { fail(e.message); return; }
+        if (d === 0) plain = result[0];
+        var name = d === 0 ? "none" : d === 90 ? "90 (the cap)" : String(d);
+        var over = result[0] - plain;
+        var cells = [size[0] + "×" + size[1], name, result[0].toFixed(2), result[1].toFixed(2), (over < 0 ? "" : "+") + over.toFixed(2)];
+        var tr = document.createElement("tr");
+        cells.forEach(function (c) { var td = document.createElement("td"); td.textContent = c; tr.appendChild(td); });
+        table.appendChild(tr);
+        report.value += "| " + cells.join(" | ") + " |\n";
+        next(i + 1);
+      }, 50);
+    }
+    next(0);
+  }
+
+  function get(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(url + ": " + r.status);
+      return r.arrayBuffer();
+    });
+  }
+
+  if (typeof WebAssembly !== "object" || typeof fetch !== "function") {
+    fail("this browser has no WebAssembly.");
+    return;
+  }
+  Promise.all([get("golf_wasm.wasm"), get("fonts/Inter-Bold.woff2")]).then(function (got) {
+    return WebAssembly.instantiate(got[0], {}).then(function (result) {
+      x = result.instance.exports;
+      memory = x.memory;
+      player = x.golf_player_new();
+      run(new Uint8Array(got[1]));
+    });
+  }).catch(function (e) {
+    fail(e.message + " (the renderer needs WebAssembly with 128-bit SIMD, which older browsers lack)");
+  });
+})();
+</script>
