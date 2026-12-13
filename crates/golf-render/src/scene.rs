@@ -57,6 +57,34 @@ pub struct SceneOptions {
     pub lang: Option<String>,
 }
 
+/// Somewhere on a frame that a viewer can follow a link from: the box round
+/// what a linked item draws, carried through its transforms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkArea {
+    /// The `link` attribute as written. [`golf_core::Link::parse`] reads it.
+    pub link: String,
+    /// What to call the link for a viewer who cannot see it: the item's
+    /// `alt`, or its text.
+    pub label: Option<String>,
+    /// The corners of the area in output pixels, in order round its edge. It
+    /// is a rectangle unless the item is rotated or skewed.
+    pub corners: [(f32, f32); 4],
+}
+
+impl LinkArea {
+    /// Whether a point of the output, in pixels, is inside the area.
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        // Inside a convex shape, a point is on the same side of every edge.
+        let side = |i: usize| {
+            let (ax, ay) = self.corners[i];
+            let (bx, by) = self.corners[(i + 1) % 4];
+            (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+        };
+        let sides = [side(0), side(1), side(2), side(3)];
+        sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0)
+    }
+}
+
 /// A document ready to render at one output size and language: the matching
 /// aspect variant and language overrides applied, and its fonts loaded.
 pub struct Scene {
@@ -319,6 +347,73 @@ impl Scene {
         Ok(())
     }
 
+    /// The links a viewer can follow on the frame with this presentation
+    /// timestamp, in paint order: the last one that holds a point is the one
+    /// on top there. An item is followed only while it is on screen and its
+    /// opacity, and that of everything it is inside, is above zero.
+    pub fn links(&self, pts: Rational) -> Result<Vec<LinkArea>, RenderError> {
+        let timeline = Timeline::build(&self.doc).map_err(RenderError::Timing)?;
+        let frame = Frame::new(&timeline, pts);
+        let mut found = Vec::new();
+        for entry in timeline.entries().iter().filter(|e| e.depth == 0) {
+            self.collect_links(&frame, entry.element, self.canvas, &mut found);
+        }
+        Ok(found)
+    }
+
+    /// The link on top at a point of the output, in pixels, if there is one.
+    pub fn link_at(&self, pts: Rational, x: f32, y: f32) -> Result<Option<LinkArea>, RenderError> {
+        Ok(self
+            .links(pts)?
+            .into_iter()
+            .rev()
+            .find(|area| area.contains(x, y)))
+    }
+
+    fn collect_links(
+        &self,
+        frame: &Frame,
+        e: &Element,
+        parent: Transform,
+        found: &mut Vec<LinkArea>,
+    ) {
+        let Some(entry) = frame.entries.get(&std::ptr::from_ref(e)) else {
+            return;
+        };
+        let opacity = self.number(frame, e, "opacity").unwrap_or(1.0);
+        if !entry.interval.contains(frame.time) || opacity <= 0.0 {
+            return;
+        }
+        let ts = self.placed(frame, e, parent);
+        if let Some(link) = e.attr("link").map(str::trim).filter(|l| !l.is_empty()) {
+            if let Some(b) = self.bounds(frame, e) {
+                let corner = |x: f32, y: f32| {
+                    let mut point = tiny_skia::Point::from_xy(x, y);
+                    ts.map_point(&mut point);
+                    (point.x, point.y)
+                };
+                found.push(LinkArea {
+                    link: link.to_string(),
+                    label: e
+                        .attr("alt")
+                        .or_else(|| self.doc.text_of(e, &self.lang))
+                        .map(str::to_string),
+                    corners: [
+                        corner(b.left(), b.top()),
+                        corner(b.right(), b.top()),
+                        corner(b.right(), b.bottom()),
+                        corner(b.left(), b.bottom()),
+                    ],
+                });
+            }
+        }
+        if matches!(e.kind, ElementKind::Layer | ElementKind::Group) {
+            for child in &e.children {
+                self.collect_links(frame, child, ts, found);
+            }
+        }
+    }
+
     /// Whether anything in an element is composited with a blend mode other
     /// than `normal`. Such an element cannot be drawn on a surface of its
     /// own first: its blending has to see what is under it.
@@ -479,31 +574,9 @@ impl Scene {
         Some((px + dx, py + dy))
     }
 
-    fn element(
-        &self,
-        frame: &Frame,
-        e: &Element,
-        parent: Transform,
-        target: &mut Surface,
-        // What is under the element, when that is not `target`: the surface
-        // the group this element is part of will be composited onto.
-        under: Option<&Surface>,
-    ) -> Result<(), RenderError> {
-        // Elements reached through <use> are not on the timeline: they are
-        // always visible while the <use> is.
-        if let Some(entry) = frame.entries.get(&std::ptr::from_ref(e)) {
-            if !entry.interval.contains(frame.time) {
-                return Ok(());
-            }
-        }
-        let opacity = self
-            .number(frame, e, "opacity")
-            .unwrap_or(1.0)
-            .clamp(0.0, 1.0);
-        if opacity <= 0.0 {
-            return Ok(());
-        }
-
+    /// The transform an element draws with: its parent's, then its own
+    /// anchor and `transform`.
+    fn placed(&self, frame: &Frame, e: &Element, parent: Transform) -> Transform {
         // An anchor moves the element's origin to a point on a region. For
         // an item inside a layer that point is taken in the coordinates the
         // item is already in, so anchors add up down the tree.
@@ -533,6 +606,35 @@ impl Scene {
                 None => ts.pre_concat(local),
             };
         }
+        ts
+    }
+
+    fn element(
+        &self,
+        frame: &Frame,
+        e: &Element,
+        parent: Transform,
+        target: &mut Surface,
+        // What is under the element, when that is not `target`: the surface
+        // the group this element is part of will be composited onto.
+        under: Option<&Surface>,
+    ) -> Result<(), RenderError> {
+        // Elements reached through <use> are not on the timeline: they are
+        // always visible while the <use> is.
+        if let Some(entry) = frame.entries.get(&std::ptr::from_ref(e)) {
+            if !entry.interval.contains(frame.time) {
+                return Ok(());
+            }
+        }
+        let opacity = self
+            .number(frame, e, "opacity")
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return Ok(());
+        }
+
+        let ts = self.placed(frame, e, parent);
 
         // A filter list that does not parse, or names a colour that is not
         // one, is no filter at all; the validator reports it.

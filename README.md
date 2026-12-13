@@ -72,6 +72,8 @@ golf render overlay.gol --video low-res.mp4 --size 1920x1080 -o out.mp4
 
 The renderer draws every visual feature of the three profiles in the draft: text (shaped, wrapped, aligned, shrunk to fit, with mixed left-to-right and right-to-left runs, and with a box behind it), PNG and JPEG images, inline SVG with gradients, dashed strokes, clip paths and masks, `<use>`, groups, opacity, transforms, animations, keyframes and tracks with `repeat`, the `shadow`, `outline`, `blur` and `backdrop` filters, singly or in a list, blend modes, regions, anchors, aspect variants and string tables. It composites in linear light, in the document's `colourSpace`: for `rec2020`, `rec2020-pq` and `rec2020-hlg` documents `golf render` works on 16-bit frames and writes tagged 10-bit HEVC, and `golf frame` writes 16-bit PNGs. [`examples/showcase.gol`](examples/showcase.gol) exercises most of it.
 
+The renderer also reports the links on a frame (`Scene::links` and `Scene::link_at`), for a player to follow; none of the players in this repository does yet.
+
 It is not a conformance reference yet:
 
 - Anti-aliasing comes from tiny-skia's supersampled coverage, not the analytic coverage the draft asks for.

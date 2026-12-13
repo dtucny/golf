@@ -19,5 +19,5 @@ mod text;
 
 pub use colour::{linear_to_srgb, srgb_to_linear, ColourSpace, Encoding};
 pub use image::Image;
-pub use scene::{RenderError, Scene, SceneOptions};
+pub use scene::{LinkArea, RenderError, Scene, SceneOptions};
 pub use surface::{BlendMode, Bounds, Depth, Surface};
